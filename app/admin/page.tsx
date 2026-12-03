@@ -6776,12 +6776,6 @@ export default function AdminDashboardPage() {
                   +Rp {selectedPayrollSlip.serviceCommission.toLocaleString("id-ID")}
                 </span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-neutral-700">Insentif Penjualan Produk Retail Styling (10%):</span>
-                <span className="font-semibold text-emerald-700">
-                  +Rp {selectedPayrollSlip.productCommission.toLocaleString("id-ID")}
-                </span>
-              </div>
             </div>
 
             {/* Deduction Breakdown */}

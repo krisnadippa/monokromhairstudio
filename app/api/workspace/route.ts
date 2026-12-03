@@ -88,32 +88,35 @@ export async function GET() {
         notes: b.notes || "",
         createdAt: b.created_at ? new Date(String(b.created_at)).toLocaleString("id-ID") : "Hari Ini",
       })),
-      transactions: trxRows.map((t) => ({
-        id: t.id,
-        invoiceNo: t.invoice_no,
-        branchId: t.branch_id,
-        branchName: t.branch_name,
-        customerName: t.customer_name,
-        capsterName: t.capster_name,
-        items: typeof t.items === "string" ? JSON.parse(t.items) : t.items,
-        totalAmount: Number(t.total_amount),
-        discountAmount: t.discount_amount ? Number(t.discount_amount) : undefined,
-        promoCode: t.promo_code || undefined,
-        paymentMethod: t.payment_method,
-        status: t.status,
-        createdAtIso: t.created_at
-          ? new Date(String(t.created_at)).toISOString()
-          : new Date().toISOString(),
-        timestamp: t.created_at
-          ? new Date(String(t.created_at)).toLocaleString("id-ID", {
-              day: "numeric",
-              month: "short",
-              year: "numeric",
-              hour: "2-digit",
-              minute: "2-digit",
-            }) + " WIB"
-          : "Hari Ini",
-      })),
+      transactions: trxRows.map((t) => {
+        const createdDt = t.created_at ? new Date(String(t.created_at)) : new Date();
+        const wibHour = (createdDt.getUTCHours() + 7) % 24;
+        return {
+          id: t.id,
+          invoiceNo: t.invoice_no,
+          branchId: t.branch_id,
+          branchName: t.branch_name,
+          customerName: t.customer_name,
+          capsterName: t.capster_name,
+          items: typeof t.items === "string" ? JSON.parse(t.items) : t.items,
+          totalAmount: Number(t.total_amount),
+          discountAmount: t.discount_amount ? Number(t.discount_amount) : undefined,
+          promoCode: t.promo_code || undefined,
+          isOvertime: wibHour < 10 || wibHour >= 21,
+          paymentMethod: t.payment_method,
+          status: t.status,
+          createdAtIso: createdDt.toISOString(),
+          timestamp: t.created_at
+            ? createdDt.toLocaleString("id-ID", {
+                day: "numeric",
+                month: "short",
+                year: "numeric",
+                hour: "2-digit",
+                minute: "2-digit",
+              }) + " WIB"
+            : "Hari Ini",
+        };
+      }),
       inventory: stockRows.map((s) => ({
         id: s.id,
         name: s.name,

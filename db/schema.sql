@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS capsters (
   branch_name VARCHAR(120) NOT NULL,
   role VARCHAR(80) NOT NULL,
   username VARCHAR(60) UNIQUE NOT NULL,
-  password VARCHAR(120) NOT NULL,
+  password TEXT NOT NULL,
   nik_ktp VARCHAR(16),
   address TEXT,
   phone VARCHAR(30),

@@ -1222,9 +1222,6 @@ export default function AdminDashboardPage() {
       productCommissionRate: Number(newCapsterForm.productCommissionRate) || 10,
     };
 
-    const updatedList = [...registeredCapsters, newCapster];
-    setRegisteredCapsters(updatedList);
-    localStorage.setItem("monokrom_registered_capsters", JSON.stringify(updatedList));
     try {
       const res = await fetch("/api/capsters", {
         method: "POST",
@@ -1240,6 +1237,10 @@ export default function AdminDashboardPage() {
       showToast("Koneksi gagal saat menyimpan capster.", "error");
       return;
     }
+
+    const updatedList = [...registeredCapsters, newCapster];
+    setRegisteredCapsters(updatedList);
+    localStorage.setItem("monokrom_registered_capsters", JSON.stringify(updatedList));
 
     setCreatedCapsterCredential(newCapster);
     setCapsterPageMode("list");

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import SmoothScroll from "@/components/SmoothScroll";
 
 export const metadata: Metadata = {
   title: "COMING SOON — MONOKROM HAIR STUDIO",
@@ -50,14 +51,15 @@ export default function RootLayout({
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link
-          href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700;900&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&family=Inter:wght@300;400;500;600;700;800;900&display=swap"
           rel="stylesheet"
         />
         {/* Fallback explicit link tags for all browser tabs and mobile devices */}
         <link rel="icon" href="/images/monokromlogo.jpeg" type="image/jpeg" />
         <link rel="apple-touch-icon" href="/images/monokromlogo.jpeg" />
       </head>
-      <body className="min-h-full flex flex-col bg-white text-zinc-900 font-sans selection:bg-zinc-900 selection:text-white antialiased overflow-x-hidden">
+      <body className="min-h-full flex flex-col bg-white text-zinc-900 font-sans selection:bg-zinc-900 selection:text-white antialiased overflow-x-clip">
+        <SmoothScroll />
         {children}
       </body>
     </html>

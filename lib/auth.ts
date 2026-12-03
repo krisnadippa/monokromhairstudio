@@ -1,0 +1,87 @@
+import crypto from "crypto";
+import { cookies } from "next/headers";
+
+export interface SessionPayload {
+  id: string;
+  name: string;
+  email: string;
+  role: "super_admin" | "branch_admin" | "capster";
+  branch: "all" | "cabang1" | "cabang2";
+  branchName: string;
+  capsterId?: string;
+  position?: string;
+  exp: number;
+}
+
+export const SESSION_COOKIE_NAME = "monokrom_session";
+
+function getAuthSecret(): string {
+  return (
+    process.env.AUTH_SECRET ||
+    process.env.DATABASE_URL ||
+    "monokrom-dev-fallback-secret-change-in-prod"
+  );
+}
+
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `${salt}:${derived}`;
+}
+
+export function verifyPassword(password: string, storedHash: string): boolean {
+  if (!storedHash.includes(":")) {
+    // Fallback constant-time compare for legacy unhashed value
+    const a = Buffer.from(password);
+    const b = Buffer.from(storedHash);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+  const [salt, originalHex] = storedHash.split(":");
+  if (!salt || !originalHex) return false;
+  const derived = crypto.scryptSync(password, salt, 64);
+  const original = Buffer.from(originalHex, "hex");
+  return derived.length === original.length && crypto.timingSafeEqual(derived, original);
+}
+
+export function signSessionToken(payload: Omit<SessionPayload, "exp">): string {
+  const fullPayload: SessionPayload = {
+    ...payload,
+    exp: Date.now() + 1000 * 60 * 60 * 24 * 7, // 7 days
+  };
+  const data = Buffer.from(JSON.stringify(fullPayload)).toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", getAuthSecret())
+    .update(data)
+    .digest("base64url");
+  return `${data}.${sig}`;
+}
+
+export function verifySessionToken(token: string): SessionPayload | null {
+  try {
+    const [data, sig] = token.split(".");
+    if (!data || !sig) return null;
+    const expectedSig = crypto
+      .createHmac("sha256", getAuthSecret())
+      .update(data)
+      .digest("base64url");
+    const a = Buffer.from(sig);
+    const b = Buffer.from(expectedSig);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return null;
+    }
+    const parsed = JSON.parse(Buffer.from(data, "base64url").toString("utf8")) as SessionPayload;
+    if (!parsed.exp || Date.now() > parsed.exp) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export async function getServerSession(): Promise<SessionPayload | null> {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  if (!token) return null;
+  return verifySessionToken(token);
+}

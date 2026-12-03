@@ -1,0 +1,200 @@
+import { NextResponse } from "next/server";
+import { getDb } from "@/lib/db";
+import { getServerSession } from "@/lib/auth";
+
+export async function GET() {
+  const session = await getServerSession();
+  if (!session) {
+    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
+
+  try {
+    const sql = getDb();
+    const isSuperAdmin = session.role === "super_admin";
+    const branch = session.branch;
+
+    const safeQuery = async <T,>(label: string, fn: () => Promise<T[]>): Promise<T[]> => {
+      try {
+        return await fn();
+      } catch (e) {
+        console.error(`GET /api/workspace [${label}] error:`, e);
+        return [];
+      }
+    };
+
+    const [
+      bookingsRows,
+      trxRows,
+      stockRows,
+      promoRows,
+      packageRows,
+      attendanceRows,
+      kasbonRows,
+      reviewRows,
+      capsterRows,
+    ] = await Promise.all([
+      safeQuery("bookings", () =>
+        isSuperAdmin
+          ? sql`SELECT * FROM bookings ORDER BY created_at DESC`
+          : sql`SELECT * FROM bookings WHERE branch_id = ${branch} ORDER BY created_at DESC`
+      ),
+      safeQuery("transactions", () =>
+        isSuperAdmin
+          ? sql`SELECT * FROM transactions ORDER BY created_at DESC`
+          : sql`SELECT * FROM transactions WHERE branch_id = ${branch} ORDER BY created_at DESC`
+      ),
+      safeQuery("inventory", () =>
+        isSuperAdmin
+          ? sql`SELECT * FROM inventory ORDER BY id DESC`
+          : sql`SELECT * FROM inventory WHERE branch_id = ${branch} ORDER BY id DESC`
+      ),
+      safeQuery("promo_codes", () => sql`SELECT * FROM promo_codes ORDER BY created_at DESC`),
+      safeQuery("packages", () => sql`SELECT * FROM packages ORDER BY created_at DESC`),
+      safeQuery("attendance", () =>
+        isSuperAdmin
+          ? sql`SELECT * FROM attendance ORDER BY created_at DESC`
+          : sql`SELECT * FROM attendance WHERE branch_id = ${branch} ORDER BY created_at DESC`
+      ),
+      safeQuery("kasbon", () =>
+        isSuperAdmin
+          ? sql`SELECT * FROM kasbon ORDER BY created_at DESC`
+          : sql`SELECT * FROM kasbon WHERE branch_id = ${branch} ORDER BY created_at DESC`
+      ),
+      safeQuery("capster_reviews", () =>
+        isSuperAdmin
+          ? sql`SELECT * FROM capster_reviews ORDER BY created_at DESC`
+          : sql`SELECT * FROM capster_reviews WHERE branch_id = ${branch} ORDER BY created_at DESC`
+      ),
+      safeQuery("capsters", () =>
+        isSuperAdmin
+          ? sql`SELECT id, name, branch_id, branch_name, role, username, nik_ktp, address, phone, base_monthly_pay, service_commission_rate, product_commission_rate FROM capsters ORDER BY id ASC`
+          : sql`SELECT id, name, branch_id, branch_name, role, base_monthly_pay, service_commission_rate, product_commission_rate FROM capsters ORDER BY id ASC`
+      ),
+    ]);
+
+    return NextResponse.json({
+      ok: true,
+      bookings: bookingsRows.map((b) => ({
+        id: b.id,
+        customerName: b.customer_name,
+        phone: b.phone,
+        branchId: b.branch_id,
+        branchName: b.branch_name,
+        serviceName: b.service_name,
+        capsterName: b.capster_name,
+        bookingDate: b.booking_date,
+        bookingTime: b.booking_time,
+        status: b.status,
+        notes: b.notes || "",
+        createdAt: b.created_at ? new Date(String(b.created_at)).toLocaleString("id-ID") : "Hari Ini",
+      })),
+      transactions: trxRows.map((t) => ({
+        id: t.id,
+        invoiceNo: t.invoice_no,
+        branchId: t.branch_id,
+        branchName: t.branch_name,
+        customerName: t.customer_name,
+        capsterName: t.capster_name,
+        items: typeof t.items === "string" ? JSON.parse(t.items) : t.items,
+        totalAmount: Number(t.total_amount),
+        discountAmount: t.discount_amount ? Number(t.discount_amount) : undefined,
+        promoCode: t.promo_code || undefined,
+        paymentMethod: t.payment_method,
+        status: t.status,
+        createdAtIso: t.created_at
+          ? new Date(String(t.created_at)).toISOString()
+          : new Date().toISOString(),
+        timestamp: t.created_at
+          ? new Date(String(t.created_at)).toLocaleString("id-ID", {
+              day: "numeric",
+              month: "short",
+              year: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+            }) + " WIB"
+          : "Hari Ini",
+      })),
+      inventory: stockRows.map((s) => ({
+        id: s.id,
+        name: s.name,
+        branchId: s.branch_id,
+        category: s.category,
+        stock: Number(s.stock),
+        minStock: Number(s.min_stock),
+        unit: s.unit,
+        price: Number(s.price),
+      })),
+      promos: promoRows.map((p) => ({
+        id: p.id,
+        code: p.code,
+        title: p.title,
+        type: p.type,
+        discountValue: Number(p.discount_value),
+        minOrder: Number(p.min_order),
+        maxDiscount: p.max_discount ? Number(p.max_discount) : undefined,
+        branchId: p.branch_id,
+        isActive: Boolean(p.is_active),
+        usedCount: Number(p.used_count),
+        validUntil: p.valid_until,
+      })),
+      packages: packageRows.map((pkg) => ({
+        id: pkg.id,
+        name: pkg.name,
+        desc: pkg.description || "",
+        duration: pkg.duration,
+        price: Number(pkg.price),
+      })),
+      attendance: attendanceRows.map((a) => ({
+        id: a.id,
+        capsterId: a.capster_id,
+        capsterName: a.capster_name,
+        branchId: a.branch_id,
+        role: a.role,
+        clockIn: a.clock_in,
+        clockOut: a.clock_out,
+        status: a.status,
+        date: a.date,
+        photoUrl: a.photo_url || undefined,
+        lateMinutes: Number(a.late_minutes || 0),
+      })),
+      kasbon: kasbonRows.map((k) => ({
+        id: k.id,
+        capsterName: k.capster_name,
+        branchId: k.branch_id,
+        nominal: Number(k.nominal),
+        reason: k.reason,
+        date: k.date,
+        status: k.status,
+      })),
+      reviews: reviewRows.map((r) => ({
+        id: r.id,
+        capsterId: r.capster_id,
+        capsterName: r.capster_name,
+        branchId: r.branch_id,
+        customerName: r.customer_name,
+        rating: Number(r.rating),
+        date: r.date,
+        serviceName: r.service_name,
+        comment: r.comment,
+        tags: typeof r.tags === "string" ? JSON.parse(r.tags) : r.tags || [],
+      })),
+      capsters: capsterRows.map((c) => ({
+        id: c.id,
+        name: c.name,
+        branchId: c.branch_id,
+        branchName: c.branch_name,
+        role: c.role,
+        username: c.username,
+        nikKtp: c.nik_ktp,
+        address: c.address,
+        phone: c.phone,
+        baseMonthlyPay: Number(c.base_monthly_pay || 1300000),
+        serviceCommissionRate: Number(c.service_commission_rate || 40),
+        productCommissionRate: Number(c.product_commission_rate || 10),
+      })),
+    });
+  } catch (err) {
+    console.error("GET /api/workspace error:", err);
+    return NextResponse.json({ ok: false, error: "Gagal memuat data workspace." }, { status: 500 });
+  }
+}

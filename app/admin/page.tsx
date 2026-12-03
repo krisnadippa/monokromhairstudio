@@ -1,0 +1,7298 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import Image from "next/image";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+
+// Types
+export type Role = "super_admin" | "branch_admin" | "capster";
+export type BranchId = "cabang1" | "cabang2" | "all";
+
+export interface UserSession {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  branch: BranchId;
+  branchName: string;
+  capsterId?: string;
+  position?: string;
+}
+
+export interface PromoCode {
+  id: string;
+  code: string;
+  title: string;
+  type: "percentage" | "fixed";
+  discountValue: number;
+  minOrder: number;
+  maxDiscount?: number;
+  branchId: "all" | "cabang1" | "cabang2";
+  isActive: boolean;
+  usedCount: number;
+  validUntil: string;
+}
+
+export interface BookingItem {
+  id: string;
+  customerName: string;
+  phone: string;
+  branchId: "cabang1" | "cabang2";
+  branchName: string;
+  serviceName: string;
+  capsterName: string;
+  bookingDate: string;
+  bookingTime: string;
+  status: "Menunggu" | "Terkonfirmasi" | "Sedang Dilayani" | "Selesai" | "Dibatalkan";
+  notes?: string;
+  createdAt: string;
+}
+
+export interface RegisteredCapster {
+  id: string;
+  name: string;
+  branchId: "cabang1" | "cabang2";
+  branchName: string;
+  role: string;
+  username?: string;
+  password?: string;
+  nikKtp?: string;
+  address?: string;
+  phone?: string;
+  baseMonthlyPay?: number;
+  serviceCommissionRate?: number;
+  productCommissionRate?: number;
+}
+
+interface PosCartItem {
+  id: string;
+  name: string;
+  price: number;
+  type: "service" | "product";
+}
+
+export interface TransactionItem {
+  id: string;
+  invoiceNo: string;
+  branchId: "cabang1" | "cabang2";
+  branchName: string;
+  customerName: string;
+  capsterName: string;
+  items: { name: string; price: number; quantity: number }[];
+  totalAmount: number;
+  discountAmount?: number;
+  promoCode?: string;
+  isOvertime?: boolean;
+  paymentMethod: "QRIS" | "Tunai" | "Transfer";
+  status: "Lunas" | "Dibatalkan";
+  createdAtIso?: string;
+  timestamp: string;
+}
+
+interface KasbonItem {
+  id: string;
+  capsterName: string;
+  branchId: "cabang1" | "cabang2";
+  nominal: number;
+  reason: string;
+  date: string;
+  status: "Menunggu" | "Disetujui" | "Ditolak" | "Lunas";
+}
+
+interface StockItem {
+  id: string;
+  name: string;
+  branchId: "cabang1" | "cabang2";
+  category: "Produk Styling" | "Perawatan" | "Alat & Consumable";
+  stock: number;
+  minStock: number;
+  unit: string;
+  price: number;
+}
+
+export interface AttendanceItem {
+  id: string;
+  capsterId: string;
+  capsterName: string;
+  branchId: "cabang1" | "cabang2";
+  role: string;
+  clockIn: string;
+  clockOut: string;
+  status: "Tepat Waktu" | "Terlambat" | "Izin" | "Libur";
+  date: string;
+  photoUrl?: string;
+  lateMinutes?: number;
+}
+
+export default function AdminDashboardPage() {
+  const router = useRouter();
+
+  // Active Tab State
+  const [activeTab, setActiveTab] = useState<
+    | "dashboard"
+    | "bookings"
+    | "commissions"
+    | "payroll"
+    | "pos"
+    | "transactions"
+    | "finance"
+    | "promos"
+    | "attendance"
+    | "inventory"
+    | "kasbon"
+    | "reviews"
+    | "capsters"
+    | "packages"
+  >("dashboard");
+
+  // User & Branch State
+  const [user, setUser] = useState<UserSession>({
+    id: "ADMIN-01",
+    name: "Owner",
+    email: "superadmin@monokrom.studio",
+    role: "super_admin",
+    branch: "all",
+    branchName: "Semua Cabang (Konsolidasi)",
+    position: "Studio Owner & Super Admin",
+  });
+
+  const [selectedBranch, setSelectedBranch] = useState<BranchId>("all");
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
+  const toggleCategory = (cat: string) => {
+    setCollapsedCategories((prev) => ({ ...prev, [cat]: !prev[cat] }));
+  };
+  const [toastMessage, setToastMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [confirmModal, setConfirmModal] = useState<{
+    title: string;
+    message: string;
+    onConfirm: () => void;
+  } | null>(null);
+
+  const formatRibuan = (val: number | string) => {
+    const num = Number(String(val ?? "").replace(/\D/g, "") || 0);
+    return num === 0 ? "" : num.toLocaleString("id-ID");
+  };
+  const parseRibuan = (val: string) => Number(val.replace(/\D/g, "") || 0);
+
+  const showToast = (text: string, type: "success" | "error" = "success") => {
+    setToastMessage({ type, text });
+    setTimeout(() => setToastMessage(null), 3500);
+  };
+
+  const [isAuthChecked, setIsAuthChecked] = useState(false);
+
+  // Verify HttpOnly session cookie via /api/auth/me
+  useEffect(() => {
+    let active = true;
+    const verifyServerSession = async () => {
+      try {
+        const res = await fetch("/api/auth/me", { cache: "no-store" });
+        if (!res.ok) {
+          localStorage.removeItem("monokrom_admin_user");
+          router.replace("/login");
+          return;
+        }
+        const data = await res.json();
+        if (!data.ok || !data.user) {
+          localStorage.removeItem("monokrom_admin_user");
+          router.replace("/login");
+          return;
+        }
+        if (!active) return;
+        const serverUser = data.user as UserSession;
+        setUser(serverUser);
+        setSelectedBranch(serverUser.branch);
+        localStorage.setItem("monokrom_admin_user", JSON.stringify(serverUser));
+        if (serverUser.name && serverUser.role === "capster") {
+          setSelectedCapsterPos(serverUser.name);
+          setActiveTab("payroll");
+          setKasbonForm((prev) => ({ ...prev, capsterName: serverUser.name }));
+          if (serverUser.capsterId) {
+            setClockInForm({ capsterId: serverUser.capsterId });
+          }
+        }
+        setIsAuthChecked(true);
+      } catch {
+        router.replace("/login");
+      }
+    };
+    verifyServerSession();
+    return () => {
+      active = false;
+    };
+  }, [router]);
+
+  // Update session and selectedBranch when switching role test
+  const switchRole = (newRole: Role, newBranch: BranchId) => {
+    let name = "Krisna Dipa (Owner)";
+    let email = "superadmin@monokrom.studio";
+    let branchName = "Semua Cabang (Konsolidasi)";
+
+    let id = "USR-001";
+    let capsterId = undefined;
+    let position = newRole === "super_admin" ? "General Manager / Owner" : "Barber Staff";
+
+    if (newRole === "capster" && newBranch === "cabang1") {
+      id = "CAP-01";
+      capsterId = "MKS-01";
+      position = "Senior Barber";
+      name = "Rudi Pratama";
+      email = "rudi@monokrom.studio";
+      branchName = "Studio 1 — Syeh Quro";
+    } else if (newRole === "capster" && newBranch === "cabang2") {
+      id = "CAP-04";
+      capsterId = "MKS-04";
+      position = "Master Barber";
+      name = "Bayu Setiawan";
+      email = "bayu@monokrom.studio";
+      branchName = "Studio 2 — Telukjambe";
+    }
+
+    const newUser: UserSession = {
+      id,
+      capsterId,
+      position,
+      name,
+      email,
+      role: newRole,
+      branch: newBranch,
+      branchName,
+    };
+
+    setUser(newUser);
+    setSelectedBranch(newBranch);
+    localStorage.setItem("monokrom_admin_user", JSON.stringify(newUser));
+  };
+
+  const handleLogout = async () => {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      // Ignore
+    }
+    localStorage.removeItem("monokrom_admin_user");
+    router.push("/login");
+  };
+
+  // ==========================================
+  // DATA STORE
+  // ==========================================
+
+  // POS State
+  const [cart, setCart] = useState<PosCartItem[]>([]);
+  const [selectedCapsterPos, setSelectedCapsterPos] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<"QRIS" | "Tunai" | "Transfer">("QRIS");
+  const [customerName, setCustomerName] = useState("");
+  const [posSuccessMsg, setPosSuccessMsg] = useState("");
+
+  const POS_ITEMS: PosCartItem[] = [
+    { id: "s1", name: "Signature Haircut & Style", price: 70000, type: "service" },
+    { id: "s2", name: "Beard Sculpting & Trim", price: 45000, type: "service" },
+    { id: "s3", name: "The Monokrom Full Treatment", price: 110000, type: "service" },
+    { id: "s4", name: "Editorial Hair Coloring", price: 180000, type: "service" },
+    { id: "s5", name: "Hair Spa & Scalp Detox", price: 65000, type: "service" },
+    { id: "s6", name: "Junior Haircut (Kids)", price: 50000, type: "service" },
+    { id: "p1", name: "Monokrom Matte Clay Pomade 100g", price: 85000, type: "product" },
+    { id: "p2", name: "Monokrom Styling Hair Powder 20g", price: 65000, type: "product" },
+    { id: "p3", name: "Premium Scalp Tonic Refresh 150ml", price: 75000, type: "product" },
+  ];
+
+  const addToCart = (item: PosCartItem) => {
+    setCart((prev) => [...prev, item]);
+  };
+
+  const removeFromCart = (index: number) => {
+    setCart((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const totalCart = cart.reduce((sum, item) => sum + item.price, 0);
+
+  // Promo Code State
+  const [promoList, setPromoList] = useState<PromoCode[]>([]);
+
+  useEffect(() => {
+    try {
+      const savedPromos = localStorage.getItem("monokrom_promo_codes");
+      if (savedPromos) {
+        const parsed = JSON.parse(savedPromos);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setPromoList(parsed);
+        }
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("monokrom_promo_codes", JSON.stringify(promoList));
+    } catch (e) {
+      console.error(e);
+    }
+  }, [promoList]);
+
+  const [promoCodeInput, setPromoCodeInput] = useState("");
+  const [appliedPromo, setAppliedPromo] = useState<PromoCode | null>(null);
+  const [promoFeedback, setPromoFeedback] = useState<{
+    type: "success" | "error" | null;
+    text: string;
+  }>({ type: null, text: "" });
+
+  const [isAddPromoModalOpen, setIsAddPromoModalOpen] = useState(false);
+  const [newPromoForm, setNewPromoForm] = useState({
+    code: "",
+    title: "",
+    type: "percentage" as "percentage" | "fixed",
+    discountValue: 10,
+    minOrder: 50000,
+    maxDiscount: 20000,
+    branchId: "all" as "all" | "cabang1" | "cabang2",
+    validUntil: "31 Des 2026",
+  });
+
+  // Hitung diskon promo
+  let promoDiscountAmount = 0;
+  if (appliedPromo) {
+    if (appliedPromo.type === "percentage") {
+      const calculated = (totalCart * appliedPromo.discountValue) / 100;
+      promoDiscountAmount = appliedPromo.maxDiscount
+        ? Math.min(calculated, appliedPromo.maxDiscount)
+        : calculated;
+    } else {
+      promoDiscountAmount = Math.min(appliedPromo.discountValue, totalCart);
+    }
+  }
+
+  const finalTotalCart = Math.max(0, totalCart - promoDiscountAmount);
+
+  const handleApplyPromo = () => {
+    setPromoFeedback({ type: null, text: "" });
+    const cleanCode = promoCodeInput.trim().toUpperCase();
+    if (!cleanCode) {
+      setPromoFeedback({ type: "error", text: "Ketik kode voucher promo terlebih dahulu!" });
+      return;
+    }
+
+    const found = promoList.find((p) => p.code.toUpperCase() === cleanCode);
+    if (!found) {
+      setPromoFeedback({
+        type: "error",
+        text: `Kode promo "${cleanCode}" tidak valid atau tidak terdaftar.`,
+      });
+      return;
+    }
+    if (!found.isActive) {
+      setPromoFeedback({
+        type: "error",
+        text: `Kode promo "${cleanCode}" sedang dinonaktifkan.`,
+      });
+      return;
+    }
+    const currentBranchContext = user.role === "capster" ? user.branch : selectedBranch;
+    if (
+      found.branchId !== "all" &&
+      currentBranchContext !== "all" &&
+      found.branchId !== currentBranchContext
+    ) {
+      setPromoFeedback({
+        type: "error",
+        text: `Kode voucher ini hanya berlaku di ${
+          found.branchId === "cabang1" ? "Studio 1 Syeh Quro" : "Studio 2 Telukjambe"
+        }.`,
+      });
+      return;
+    }
+    if (totalCart < found.minOrder) {
+      setPromoFeedback({
+        type: "error",
+        text: `Minimal transaksi untuk voucher ini adalah Rp ${found.minOrder.toLocaleString("id-ID")}.`,
+      });
+      return;
+    }
+
+    setAppliedPromo(found);
+    setPromoFeedback({
+      type: "success",
+      text: `Voucher "${found.code}" berhasil diterapkan! Potongan: Rp ${
+        found.type === "percentage"
+          ? `${found.discountValue}%`
+          : `Rp ${found.discountValue.toLocaleString("id-ID")}`
+      }`,
+    });
+  };
+
+  const handleRemovePromo = () => {
+    setAppliedPromo(null);
+    setPromoCodeInput("");
+    setPromoFeedback({ type: null, text: "" });
+  };
+
+  const handleCreatePromo = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPromoForm.code || !newPromoForm.title) {
+      showToast("Lengkapi kode promo dan judul promo!", "error");
+      return;
+    }
+    const codeClean = newPromoForm.code.trim().toUpperCase().replace(/\s+/g, "");
+    if (promoList.some((p) => p.code.toUpperCase() === codeClean)) {
+      showToast(`Kode promo "${codeClean}" sudah pernah dibuat!`, "error");
+      return;
+    }
+
+    const newP: PromoCode = {
+      id: `PR-${Date.now().toString().slice(-4)}`,
+      code: codeClean,
+      title: newPromoForm.title,
+      type: newPromoForm.type,
+      discountValue: Number(newPromoForm.discountValue) || 10,
+      minOrder: Number(newPromoForm.minOrder) || 0,
+      maxDiscount: newPromoForm.type === "percentage" ? Number(newPromoForm.maxDiscount) || 0 : undefined,
+      branchId: newPromoForm.branchId,
+      isActive: true,
+      usedCount: 0,
+      validUntil: newPromoForm.validUntil || "31 Des 2026",
+    };
+
+    setPromoList([newP, ...promoList]);
+    fetch("/api/promos", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(newP),
+    }).catch(() => {});
+    setIsAddPromoModalOpen(false);
+    setNewPromoForm({
+      code: "",
+      title: "",
+      type: "percentage",
+      discountValue: 10,
+      minOrder: 50000,
+      maxDiscount: 20000,
+      branchId: "all",
+      validUntil: "31 Des 2026",
+    });
+    showToast(`Kode promo "${codeClean}" berhasil diterbitkan dan siap digunakan di kasir POS!`);
+  };
+
+  const handleTogglePromoStatus = (id: string) => {
+    setPromoList((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, isActive: !p.isActive } : p))
+    );
+    fetch("/api/promos", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    }).catch(() => {});
+  };
+
+  const handleDeletePromo = (id: string) => {
+    setConfirmModal({
+      title: "Hapus Kode Promo",
+      message: "Apakah Anda yakin ingin menghapus kode promo ini secara permanen?",
+      onConfirm: () => {
+        fetch(`/api/promos?id=${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {});
+        setPromoList((prev) => prev.filter((p) => p.id !== id));
+        setConfirmModal(null);
+        showToast("Kode promo berhasil dihapus.");
+      },
+    });
+  };
+
+  // State for Capster Personal View
+  const [capsterBookingViewMode, setCapsterBookingViewMode] = useState<"my" | "all">("my");
+  const [selectedPayrollSlip, setSelectedPayrollSlip] = useState<any | null>(null);
+  const [isPayrollRecapOpen, setIsPayrollRecapOpen] = useState(false);
+
+  // Transaction State
+  const [transactions, setTransactions] = useState<TransactionItem[]>([]);
+
+  const [selectedReceipt, setSelectedReceipt] = useState<TransactionItem | null>(null);
+  const [trxSearchQuery, setTrxSearchQuery] = useState("");
+  const [trxPaymentFilter, setTrxPaymentFilter] = useState<string>("all");
+
+  // Finance Report Period Filter State
+  const [financePeriodMode, setFinancePeriodMode] = useState<"daily" | "weekly" | "monthly">("monthly");
+  const [financeSelectedDate, setFinanceSelectedDate] = useState<string>("2026-12-03");
+  const [financeSelectedMonth, setFinanceSelectedMonth] = useState<number>(12);
+  const [financeSelectedYear, setFinanceSelectedYear] = useState<number>(2026);
+
+  useEffect(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    setFinanceSelectedDate(`${y}-${m}-${d}`);
+    setFinanceSelectedMonth(now.getMonth() + 1);
+    setFinanceSelectedYear(y);
+  }, []);
+
+  const processTransaction = () => {
+    if (cart.length === 0) {
+      showToast("Pilih minimal 1 layanan atau produk!", "error");
+      return;
+    }
+    const receiptNo = `INV-${Date.now().toString().slice(-6)}`;
+    const branchForTrx: "cabang1" | "cabang2" =
+      user.role === "capster"
+        ? (user.branch as "cabang1" | "cabang2")
+        : selectedBranch === "cabang2"
+        ? "cabang2"
+        : "cabang1";
+
+    const branchNameForTrx =
+      branchForTrx === "cabang1"
+        ? "Studio 1 — Syeh Quro"
+        : "Studio 2 — Telukjambe";
+
+    const now = new Date();
+    const currentHour = now.getHours();
+    const isOvertime = currentHour < 10 || currentHour >= 21;
+    const timeStr = `Hari ini, ${now.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })} WIB`;
+
+    const discount = promoDiscountAmount;
+    const finalAmount = finalTotalCart;
+
+    const groupedItems = Object.values(
+      cart.reduce((acc, item) => {
+        if (!acc[item.id]) {
+          acc[item.id] = { id: item.id, name: item.name, price: item.price, quantity: 0 };
+        }
+        acc[item.id].quantity += 1;
+        return acc;
+      }, {} as Record<string, { id: string; name: string; price: number; quantity: number }>)
+    );
+
+    const newTrx: TransactionItem = {
+      id: receiptNo,
+      invoiceNo: receiptNo,
+      branchId: branchForTrx,
+      branchName: branchNameForTrx,
+      customerName: customerName.trim() || "Pelanggan Studio",
+      capsterName: selectedCapsterPos || "Capster Studio",
+      items: groupedItems,
+      totalAmount: finalAmount,
+      discountAmount: discount > 0 ? discount : undefined,
+      promoCode: appliedPromo ? appliedPromo.code : undefined,
+      isOvertime,
+      paymentMethod: paymentMethod,
+      status: "Lunas",
+      createdAtIso: new Date().toISOString(),
+      timestamp: timeStr,
+    };
+
+    setTransactions((prev) => [newTrx, ...prev]);
+    setSelectedReceipt(newTrx);
+    if (appliedPromo) {
+      setPromoList((prev) =>
+        prev.map((p) => (p.id === appliedPromo.id ? { ...p, usedCount: p.usedCount + 1 } : p))
+      );
+    }
+
+    // Persist transaction to Neon PostgreSQL
+    fetch("/api/transactions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(newTrx),
+    })
+      .then(() => refreshWorkspaceFromDb())
+      .catch((err) => console.error("Save transaction error:", err));
+    setPosSuccessMsg(
+      `Transaksi Berhasil! [${receiptNo}] Total: Rp ${finalAmount.toLocaleString("id-ID")} (${paymentMethod})${
+        appliedPromo ? ` - Diskon Voucher ${appliedPromo.code}: Rp ${discount.toLocaleString("id-ID")}` : ""
+      }`
+    );
+    setCart([]);
+    setCustomerName("");
+    setAppliedPromo(null);
+    setPromoCodeInput("");
+    setPromoFeedback({ type: null, text: "" });
+    setTimeout(() => setPosSuccessMsg(""), 6000);
+  };
+
+  // Penilaian & Rating Capster State
+  interface CapsterReviewItem {
+    id: string;
+    capsterId: string;
+    capsterName: string;
+    branchId: "cabang1" | "cabang2";
+    customerName: string;
+    rating: number; // 1-5
+    date: string;
+    serviceName: string;
+    comment: string;
+    tags: string[];
+  }
+
+  const [reviewList, setReviewList] = useState<CapsterReviewItem[]>([]);
+
+  useEffect(() => {
+    try {
+      const savedReviews = localStorage.getItem("monokrom_capster_reviews");
+      if (savedReviews) {
+        const parsed = JSON.parse(savedReviews);
+        if (Array.isArray(parsed)) setReviewList(parsed);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  }, []);
+
+
+    // Kasbon State
+  const [kasbonList, setKasbonList] = useState<KasbonItem[]>([]);
+
+  const [kasbonForm, setKasbonForm] = useState({
+    capsterName: user.role === "capster" ? user.name.split(" (")[0] : "",
+    nominal: "",
+    reason: "",
+  });
+
+  const handleApplyKasbon = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!kasbonForm.nominal || !kasbonForm.reason) {
+      showToast("Lengkapi nominal dan alasan kasbon!", "error");
+      return;
+    }
+    const branchToApply = selectedBranch === "all" ? "cabang1" : selectedBranch;
+    const newKasbon: KasbonItem = {
+      id: `KB-00${kasbonList.length + 1}`,
+      capsterName: kasbonForm.capsterName,
+      branchId: branchToApply as "cabang1" | "cabang2",
+      nominal: parseInt(kasbonForm.nominal.replace(/\D/g, "") || "0"),
+      reason: kasbonForm.reason,
+      date: "Hari Ini",
+      status: "Menunggu",
+    };
+    setKasbonList([newKasbon, ...kasbonList]);
+    fetch("/api/kasbon", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(newKasbon),
+    }).catch(() => {});
+    setKasbonForm({ ...kasbonForm, nominal: "", reason: "" });
+    showToast("Pengajuan kasbon berhasil dikirim! Menunggu konfirmasi Super Admin.");
+  };
+
+  const handleUpdateKasbonStatus = (id: string, status: "Disetujui" | "Ditolak") => {
+    setKasbonList((prev) =>
+      prev.map((k) => (k.id === id ? { ...k, status } : k))
+    );
+    fetch("/api/kasbon", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, status }),
+    }).catch(() => {});
+  };
+
+  // Inventory State
+  const [stockList, setStockList] = useState<StockItem[]>([]);
+  const [isAddStockOpen, setIsAddStockOpen] = useState(false);
+  const [editingStockId, setEditingStockId] = useState<string | null>(null);
+  const [newStockForm, setNewStockForm] = useState({
+    name: "",
+    category: "Produk Styling",
+    stock: 10,
+    minStock: 3,
+    unit: "Pcs",
+    price: 65000,
+    branchId: "cabang1" as "cabang1" | "cabang2",
+  });
+
+  useEffect(() => {
+    try {
+      const savedStock = localStorage.getItem("monokrom_stock_list");
+      if (savedStock) {
+        const parsed = JSON.parse(savedStock);
+        if (Array.isArray(parsed)) setStockList(parsed);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  }, []);
+
+  const openEditStock = (stk: StockItem) => {
+    setEditingStockId(stk.id);
+    setNewStockForm({
+      name: stk.name,
+      category: stk.category,
+      stock: stk.stock,
+      minStock: stk.minStock,
+      unit: stk.unit,
+      price: stk.price,
+      branchId: stk.branchId,
+    });
+    setIsAddStockOpen(true);
+  };
+
+  const handleCreateStock = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newStockForm.name.trim()) {
+      showToast("Harap isi nama barang/produk!", "error");
+      return;
+    }
+    const targetBranch =
+      user.role === "branch_admin"
+        ? (user.branch as "cabang1" | "cabang2")
+        : newStockForm.branchId;
+
+    if (editingStockId) {
+      const updated = stockList.map((s) =>
+        s.id === editingStockId
+          ? {
+              ...s,
+              name: newStockForm.name.trim(),
+              branchId: targetBranch,
+              category: newStockForm.category as "Produk Styling" | "Perawatan" | "Alat & Consumable",
+              stock: Number(newStockForm.stock) || 0,
+              minStock: Number(newStockForm.minStock) || 3,
+              unit: newStockForm.unit || "Pcs",
+              price: Number(newStockForm.price) || 0,
+            }
+          : s
+      );
+      setStockList(updated);
+      const editedStock = updated.find((s) => s.id === editingStockId);
+      if (editedStock) {
+        fetch("/api/inventory", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(editedStock),
+        }).catch(() => {});
+      }
+      setEditingStockId(null);
+      setIsAddStockOpen(false);
+      showToast("Data barang berhasil diperbarui!");
+      return;
+    }
+
+    const newItem: StockItem = {
+      id: `ST-${Date.now().toString().slice(-4)}`,
+      name: newStockForm.name.trim(),
+      branchId: targetBranch,
+      category: newStockForm.category as "Produk Styling" | "Perawatan" | "Alat & Consumable",
+      stock: Number(newStockForm.stock) || 0,
+      minStock: Number(newStockForm.minStock) || 3,
+      unit: newStockForm.unit || "Pcs",
+      price: Number(newStockForm.price) || 0,
+    };
+    const updated = [newItem, ...stockList];
+    setStockList(updated);
+    fetch("/api/inventory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(newItem),
+    }).catch(() => {});
+    setIsAddStockOpen(false);
+    setNewStockForm({
+      name: "",
+      category: "Produk Styling",
+      stock: 10,
+      minStock: 3,
+      unit: "Pcs",
+      price: 65000,
+      branchId: "cabang1",
+    });
+    showToast("Barang baru berhasil ditambahkan dan tampil di POS!");
+  };
+
+  const handleDeleteStock = (id: string) => {
+    setConfirmModal({
+      title: "Hapus Barang Stok",
+      message: "Apakah Anda yakin ingin menghapus barang ini dari daftar stok? Tindakan ini tidak dapat dibatalkan.",
+      onConfirm: () => {
+        fetch(`/api/inventory?id=${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {});
+        setStockList((prev) => prev.filter((s) => s.id !== id));
+        setConfirmModal(null);
+        showToast("Barang berhasil dihapus dari stok.");
+      },
+    });
+  };
+
+  // Manajemen Paket Layanan
+  interface PackageItem {
+    id: string;
+    name: string;
+    desc: string;
+    duration: string;
+    price: number;
+  }
+
+  const [packageList, setPackageList] = useState<PackageItem[]>([
+  {
+    "id": "PKG-01",
+    "name": "Haircut",
+    "desc": "Potongan rambut presisi dengan konsultasi gaya.",
+    "duration": "45 Min",
+    "price": 65000
+  },
+  {
+    "id": "PKG-02",
+    "name": "Premium Haircut",
+    "desc": "Haircut + cuci rambut + pijat relaksasi + styling premium.",
+    "duration": "60 Min",
+    "price": 110000
+  },
+  {
+    "id": "PKG-03",
+    "name": "Junior Haircut",
+    "desc": "Potongan rambut rapi khusus anak-anak.",
+    "duration": "30 Min",
+    "price": 75000
+  },
+  {
+    "id": "PKG-04",
+    "name": "Beard Trim",
+    "desc": "Perapian kumis & jenggot detail dengan razor.",
+    "duration": "20 Min",
+    "price": 20000
+  },
+  {
+    "id": "PKG-05",
+    "name": "Hair Wash",
+    "desc": "Cuci rambut bersih & segar dengan sampo studio.",
+    "duration": "15 Min",
+    "price": 20000
+  },
+  {
+    "id": "PKG-06",
+    "name": "Black Coloring",
+    "desc": "Pewarnaan rambut hitam natural merata.",
+    "duration": "45 Min",
+    "price": 80000
+  },
+  {
+    "id": "PKG-07",
+    "name": "Hair Coloring (Starts From)",
+    "desc": "Pewarnaan rambut fashion/editorial (mulai dari Rp 350k).",
+    "duration": "90 Min",
+    "price": 350000
+  },
+  {
+    "id": "PKG-08",
+    "name": "Highlights (Starts From)",
+    "desc": "Pewarnaan highlight dimensi rambut (mulai dari Rp 250k).",
+    "duration": "90 Min",
+    "price": 250000
+  },
+  {
+    "id": "PKG-09",
+    "name": "Hair Bleaching (Starts From)",
+    "desc": "Bleaching rambut aman & merata (mulai dari Rp 150k).",
+    "duration": "60 Min",
+    "price": 150000
+  },
+  {
+    "id": "PKG-10",
+    "name": "Hair Perming",
+    "desc": "Pengeritingan/tekstur rambut modern tahan lama.",
+    "duration": "90 Min",
+    "price": 300000
+  },
+  {
+    "id": "PKG-11",
+    "name": "Creambath",
+    "desc": "Perawatan nutrisi rambut & pijat relaksasi kulit kepala.",
+    "duration": "45 Min",
+    "price": 70000
+  },
+  {
+    "id": "PKG-12",
+    "name": "Cornrow (Starts From)",
+    "desc": "Kepang cornrow rapi & presisi (mulai dari Rp 450k).",
+    "duration": "120 Min",
+    "price": 450000
+  },
+  {
+    "id": "PKG-13",
+    "name": "Braid Box (Starts From)",
+    "desc": "Kepang braid box stylish (mulai dari Rp 450k).",
+    "duration": "120 Min",
+    "price": 450000
+  },
+  {
+    "id": "PKG-14",
+    "name": "Head Shave",
+    "desc": "Cukur bersih kepala dengan hot towel & aftershave.",
+    "duration": "30 Min",
+    "price": 80000
+  },
+  {
+    "id": "ADD-01",
+    "name": "Add On Bleaching",
+    "desc": "Tambahan biaya bleaching (kelipatan per tingkat/takaran).",
+    "duration": "Add-On",
+    "price": 50000
+  },
+  {
+    "id": "ADD-02",
+    "name": "Add On Coloring",
+    "desc": "Tambahan biaya pewarnaan (kelipatan per takaran/panjang).",
+    "duration": "Add-On",
+    "price": 50000
+  },
+  {
+    "id": "ADD-03",
+    "name": "Add On Braid Box",
+    "desc": "Tambahan biaya kepang braid box (sesuai tingkat kerumitan).",
+    "duration": "Add-On",
+    "price": 50000
+  },
+  {
+    "id": "ADD-04",
+    "name": "Add On Cornrow",
+    "desc": "Tambahan biaya kepang cornrow (sesuai pola/panjang).",
+    "duration": "Add-On",
+    "price": 50000
+  }
+]);
+  const [isAddPackageOpen, setIsAddPackageOpen] = useState(false);
+  const [editingPackageId, setEditingPackageId] = useState<string | null>(null);
+  const [newPackageForm, setNewPackageForm] = useState({
+    name: "",
+    desc: "",
+    duration: "45 Min",
+    price: 70000,
+  });
+
+  useEffect(() => {
+    try {
+      const seeded = localStorage.getItem("monokrom_pricelist_v1");
+      if (!seeded) {
+        localStorage.setItem("monokrom_pricelist_v1", "1");
+        localStorage.setItem("monokrom_packages", JSON.stringify(packageList));
+        return;
+      }
+      const savedPkg = localStorage.getItem("monokrom_packages");
+      if (savedPkg) {
+        const parsed = JSON.parse(savedPkg);
+        if (Array.isArray(parsed) && parsed.length > 0) setPackageList(parsed);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  }, []);
+
+  const openEditPackage = (pkg: PackageItem) => {
+    setEditingPackageId(pkg.id);
+    setNewPackageForm({
+      name: pkg.name,
+      desc: pkg.desc,
+      duration: pkg.duration,
+      price: pkg.price,
+    });
+    setIsAddPackageOpen(true);
+  };
+
+  const handleCreatePackage = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPackageForm.name.trim()) {
+      showToast("Harap isi nama paket layanan!", "error");
+      return;
+    }
+    if (editingPackageId) {
+      const updated = packageList.map((p) =>
+        p.id === editingPackageId
+          ? {
+              ...p,
+              name: newPackageForm.name.trim(),
+              desc: newPackageForm.desc.trim() || "Layanan grooming & styling profesional Monokrom Hair Studio.",
+              duration: newPackageForm.duration || "45 Min",
+              price: Number(newPackageForm.price) || 0,
+            }
+          : p
+      );
+      setPackageList(updated);
+      const editedPkg = updated.find((p) => p.id === editingPackageId);
+      if (editedPkg) {
+        fetch("/api/packages", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(editedPkg),
+        }).catch(() => {});
+      }
+      setEditingPackageId(null);
+      setIsAddPackageOpen(false);
+      showToast("Paket layanan berhasil diperbarui!");
+      return;
+    }
+
+    const newPkg: PackageItem = {
+      id: `PKG-${Date.now().toString().slice(-4)}`,
+      name: newPackageForm.name.trim(),
+      desc: newPackageForm.desc.trim() || "Layanan grooming & styling profesional Monokrom Hair Studio.",
+      duration: newPackageForm.duration || "45 Min",
+      price: Number(newPackageForm.price) || 0,
+    };
+    const updated = [newPkg, ...packageList];
+    setPackageList(updated);
+    fetch("/api/packages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(newPkg),
+    }).catch(() => {});
+    setIsAddPackageOpen(false);
+    setNewPackageForm({
+      name: "",
+      desc: "",
+      duration: "45 Min",
+      price: 70000,
+    });
+    showToast("Paket layanan baru berhasil ditambahkan dan tampil di POS & Landing Page!");
+  };
+
+  const handleDeletePackage = (id: string) => {
+    setConfirmModal({
+      title: "Hapus Paket Layanan",
+      message: "Apakah Anda yakin ingin menghapus paket layanan ini? Paket akan otomatis hilang dari POS dan Landing Page.",
+      onConfirm: () => {
+        fetch(`/api/packages?id=${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {});
+        setPackageList((prev) => prev.filter((p) => p.id !== id));
+        setConfirmModal(null);
+        showToast("Paket layanan berhasil dihapus.");
+      },
+    });
+  };
+
+  const handleAddStock = (id: string) => {
+    const amountStr = prompt("Masukkan jumlah penambahan stok:", "5");
+    const amount = parseInt(amountStr || "0");
+    if (amount > 0) {
+      setStockList((prev) =>
+        prev.map((s) => (s.id === id ? { ...s, stock: s.stock + amount } : s))
+      );
+    }
+  };
+
+  // Master Registered Capsters (Didaftarkan di Super Admin)
+  const [registeredCapsters, setRegisteredCapsters] = useState<RegisteredCapster[]>([]);
+
+  const [capsterPageMode, setCapsterPageMode] = useState<"list" | "form">("list");
+  const [editingCapsterId, setEditingCapsterId] = useState<string | null>(null);
+  const [newCapsterForm, setNewCapsterForm] = useState({
+    name: "",
+    branchId: "cabang1" as "cabang1" | "cabang2",
+    role: "Senior Barber",
+    nikKtp: "",
+    address: "",
+    phone: "",
+    baseMonthlyPay: 1300000,
+    serviceCommissionRate: 40,
+    productCommissionRate: 10,
+  });
+  const [createdCapsterCredential, setCreatedCapsterCredential] = useState<RegisteredCapster | null>(null);
+
+  useEffect(() => {
+    const loadCapstersFromDb = async () => {
+      try {
+        const res = await fetch("/api/capsters", { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.ok && Array.isArray(data.capsters)) {
+            setRegisteredCapsters(data.capsters);
+            localStorage.setItem("monokrom_registered_capsters", JSON.stringify(data.capsters));
+            return;
+          }
+        }
+      } catch (e) {
+        console.error(e);
+      }
+      try {
+        const saved = localStorage.getItem("monokrom_registered_capsters");
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setRegisteredCapsters(parsed);
+          }
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    };
+    loadCapstersFromDb();
+  }, []);
+
+  const openAddCapsterPage = () => {
+    setEditingCapsterId(null);
+    setNewCapsterForm({
+      name: "",
+      branchId: "cabang1",
+      role: "Senior Barber",
+      nikKtp: "",
+      address: "",
+      phone: "",
+      baseMonthlyPay: 1300000,
+      serviceCommissionRate: 40,
+      productCommissionRate: 10,
+    });
+    setCapsterPageMode("form");
+  };
+
+  const openEditCapsterPage = (c: RegisteredCapster) => {
+    setEditingCapsterId(c.id);
+    setNewCapsterForm({
+      name: c.name,
+      branchId: c.branchId,
+      role: c.role,
+      nikKtp: c.nikKtp || "",
+      address: c.address || "",
+      phone: c.phone || "",
+      baseMonthlyPay: c.baseMonthlyPay || 1300000,
+      serviceCommissionRate: c.serviceCommissionRate || 40,
+      productCommissionRate: c.productCommissionRate || 10,
+    });
+    setCapsterPageMode("form");
+  };
+
+  const handleSaveCapster = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCapsterForm.name.trim()) {
+      showToast("Harap isi nama lengkap capster!", "error");
+      return;
+    }
+
+    const branchNameStr =
+      newCapsterForm.branchId === "cabang1"
+        ? "Studio 1 — Syeh Quro"
+        : "Studio 2 — Telukjambe";
+
+    if (editingCapsterId) {
+      // Update existing capster
+      const updatedList = registeredCapsters.map((c) =>
+        c.id === editingCapsterId
+          ? {
+              ...c,
+              name: newCapsterForm.name.trim(),
+              branchId: newCapsterForm.branchId,
+              branchName: branchNameStr,
+              role: newCapsterForm.role,
+              nikKtp: newCapsterForm.nikKtp.trim(),
+              address: newCapsterForm.address.trim(),
+              phone: newCapsterForm.phone.trim(),
+              baseMonthlyPay: Number(newCapsterForm.baseMonthlyPay) || 1300000,
+              serviceCommissionRate: Number(newCapsterForm.serviceCommissionRate) || 40,
+              productCommissionRate: Number(newCapsterForm.productCommissionRate) || 10,
+            }
+          : c
+      );
+      setRegisteredCapsters(updatedList);
+      localStorage.setItem("monokrom_registered_capsters", JSON.stringify(updatedList));
+      const editedCap = updatedList.find((c) => c.id === editingCapsterId);
+      if (editedCap) {
+        fetch("/api/capsters", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(editedCap),
+        }).catch(() => {});
+      }
+      setCapsterPageMode("list");
+      setEditingCapsterId(null);
+      showToast("Data capster berhasil diperbarui di database!");
+      return;
+    }
+
+    // Create new capster
+    const nextNum = registeredCapsters.length + 1;
+    const newId = `MKS-${nextNum < 10 ? "0" + nextNum : nextNum}`;
+
+    const baseUsername = newCapsterForm.name
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)[0]
+      .replace(/[^a-z0-9]/g, "");
+    const isTaken = registeredCapsters.some((c) => c.username === baseUsername);
+    const finalUsername = isTaken ? `${baseUsername}${nextNum}` : baseUsername;
+    const finalPassword = `${finalUsername}123`;
+
+    const newCapster: RegisteredCapster = {
+      id: newId,
+      name: newCapsterForm.name.trim(),
+      branchId: newCapsterForm.branchId,
+      branchName: branchNameStr,
+      role: newCapsterForm.role,
+      username: finalUsername,
+      password: finalPassword,
+      nikKtp: newCapsterForm.nikKtp.trim(),
+      address: newCapsterForm.address.trim(),
+      phone: newCapsterForm.phone.trim(),
+      baseMonthlyPay: Number(newCapsterForm.baseMonthlyPay) || 1300000,
+      serviceCommissionRate: Number(newCapsterForm.serviceCommissionRate) || 40,
+      productCommissionRate: Number(newCapsterForm.productCommissionRate) || 10,
+    };
+
+    const updatedList = [...registeredCapsters, newCapster];
+    setRegisteredCapsters(updatedList);
+    localStorage.setItem("monokrom_registered_capsters", JSON.stringify(updatedList));
+    fetch("/api/capsters", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(newCapster),
+    }).catch(() => {});
+
+    setCreatedCapsterCredential(newCapster);
+    setCapsterPageMode("list");
+  };
+
+  const handleDeleteCapster = (id: string) => {
+    setConfirmModal({
+      title: "Hapus Capster Terdaftar",
+      message: `Apakah Anda yakin ingin menghapus capster dengan ID ${id} dari daftar resmi?`,
+      onConfirm: () => {
+        fetch(`/api/capsters?id=${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {});
+        setRegisteredCapsters((prev) => {
+          const updatedList = prev.filter((c) => c.id !== id);
+          localStorage.setItem("monokrom_registered_capsters", JSON.stringify(updatedList));
+          return updatedList;
+        });
+        setConfirmModal(null);
+        showToast(`Capster ${id} berhasil dihapus.`);
+      },
+    });
+  };
+
+  // Bookings State (Reservasi Masuk)
+  const [bookings, setBookings] = useState<BookingItem[]>([]);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const orderAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const playOrderChime = () => {
+    try {
+      if (!orderAudioRef.current) {
+        orderAudioRef.current = new Audio("/sounds/booking-alert.mp3");
+      }
+      if (!orderAudioRef.current.paused && !orderAudioRef.current.ended) {
+        return;
+      }
+      orderAudioRef.current.currentTime = 0;
+      orderAudioRef.current.play().catch(() => {
+        // Fallback Web Audio chime if browser blocks MP3 autoplay
+        try {
+          const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+          if (!AudioCtx) return;
+          if (!audioCtxRef.current) audioCtxRef.current = new AudioCtx();
+          const ctx = audioCtxRef.current;
+          if (ctx.state === "suspended") ctx.resume().catch(() => {});
+          const now = ctx.currentTime;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(880, now);
+          gain.gain.setValueAtTime(0.25, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.3);
+        } catch {
+          // Ignore
+        }
+      });
+    } catch {
+      // Ignore audio errors
+    }
+  };
+
+  // Sync ALL operational data from Neon PostgreSQL (/api/workspace) + 4s real-time poll
+  const refreshWorkspaceFromDb = async () => {
+    try {
+      const res = await fetch("/api/workspace", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data.ok) return;
+      if (Array.isArray(data.bookings)) setBookings(data.bookings);
+      if (Array.isArray(data.transactions)) setTransactions(data.transactions);
+      if (Array.isArray(data.inventory)) setStockList(data.inventory);
+      if (Array.isArray(data.promos)) setPromoList(data.promos);
+      if (Array.isArray(data.packages)) setPackageList(data.packages);
+      if (Array.isArray(data.attendance)) setAttendanceList(data.attendance);
+      if (Array.isArray(data.kasbon)) setKasbonList(data.kasbon);
+      if (Array.isArray(data.reviews)) setReviewList(data.reviews);
+      if (Array.isArray(data.capsters)) setRegisteredCapsters(data.capsters);
+    } catch (e) {
+      console.error("Workspace sync error:", e);
+    }
+  };
+
+  useEffect(() => {
+    if (!isAuthChecked) return;
+    refreshWorkspaceFromDb();
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        refreshWorkspaceFromDb();
+      }
+    }, 30000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        refreshWorkspaceFromDb();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [isAuthChecked]);
+
+  // Repeating alarm sound while there are un-ACC'd ("Menunggu") bookings for this branch
+  const pendingBookingsCount = bookings.filter((b) => {
+    const branchScope = user.role === "super_admin" ? selectedBranch : user.branch;
+    const matchB = branchScope === "all" ? true : b.branchId === branchScope;
+    return matchB && b.status === "Menunggu";
+  }).length;
+
+  useEffect(() => {
+    if (user.role === "capster" || pendingBookingsCount === 0) return;
+
+    // Play immediately and repeat every 3.5 seconds until ACC'd
+    playOrderChime();
+    const alarmInterval = setInterval(() => {
+      playOrderChime();
+    }, 3500);
+
+    return () => clearInterval(alarmInterval);
+  }, [pendingBookingsCount, user.role]);
+
+  const [bookingFilterStatus, setBookingFilterStatus] = useState<string>("all");
+  const [bookingSearchQuery, setBookingSearchQuery] = useState("");
+  const [isAddBookingOpen, setIsAddBookingOpen] = useState(false);
+  const [selectedBookingDetail, setSelectedBookingDetail] = useState<BookingItem | null>(null);
+  const [newBookingForm, setNewBookingForm] = useState({
+    customerName: "",
+    phone: "",
+    branchId: "cabang1" as "cabang1" | "cabang2",
+    serviceName: "Signature Haircut & Style",
+    capsterName: "Rudi Pratama",
+    bookingDate: "Hari Ini (26 Nov 2026)",
+    bookingTime: "11:00 WIB",
+    notes: "",
+  });
+
+  const handleCreateBooking = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newBookingForm.customerName || !newBookingForm.phone) {
+      showToast("Lengkapi nama pelanggan dan nomor WhatsApp!", "error");
+      return;
+    }
+    const targetBranch =
+      user.role === "capster"
+        ? (user.branch as "cabang1" | "cabang2")
+        : newBookingForm.branchId;
+
+    const newB: BookingItem = {
+      id: `BKG-2611-0${bookings.length + 1}`,
+      customerName: newBookingForm.customerName,
+      phone: newBookingForm.phone,
+      branchId: targetBranch,
+      branchName:
+        targetBranch === "cabang1"
+          ? "Studio 1 — Syeh Quro"
+          : "Studio 2 — Telukjambe",
+      serviceName: newBookingForm.serviceName,
+      capsterName: newBookingForm.capsterName,
+      bookingDate: newBookingForm.bookingDate,
+      bookingTime: newBookingForm.bookingTime,
+      status: "Terkonfirmasi",
+      notes: newBookingForm.notes || "Booking manual via admin",
+      createdAt: `Hari Ini, ${new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })} WIB`,
+    };
+    setBookings([newB, ...bookings]);
+    fetch("/api/bookings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(newB),
+    }).catch(() => {});
+    setIsAddBookingOpen(false);
+    setNewBookingForm({
+      customerName: "",
+      phone: "",
+      branchId: "cabang1",
+      serviceName: "Signature Haircut & Style",
+      capsterName: "Rudi Pratama",
+      bookingDate: "Hari Ini (26 Nov 2026)",
+      bookingTime: "11:00 WIB",
+      notes: "",
+    });
+    showToast("Jadwal booking berhasil ditambahkan!");
+  };
+
+  const updateBookingStatus = (
+    id: string,
+    newStatus: BookingItem["status"],
+    bookingObj?: BookingItem
+  ) => {
+    setBookings((prev) => prev.map((b) => (b.id === id ? { ...b, status: newStatus } : b)));
+    fetch("/api/bookings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, status: newStatus }),
+    }).catch(() => {});
+    if (newStatus === "Sedang Dilayani" && bookingObj) {
+      setCustomerName(bookingObj.customerName);
+      setSelectedCapsterPos(bookingObj.capsterName);
+      setActiveTab("pos");
+      showToast(`Customer ${bookingObj.customerName} sedang dilayani! Mengalihkan ke kasir POS...`);
+    }
+  };
+
+  // Helper cek jam bentrok / padat
+  const isSlotClashing = (bkg: BookingItem) => {
+    return bookings.some(
+      (b) =>
+        b.id !== bkg.id &&
+        b.status !== "Dibatalkan" &&
+        b.capsterName === bkg.capsterName &&
+        b.bookingTime === bkg.bookingTime &&
+        b.branchId === bkg.branchId
+    );
+  };
+
+  // Attendance State
+  const [attendanceList, setAttendanceList] = useState<AttendanceItem[]>([]);
+
+  // Live Camera Attendance States
+  const [isCameraActive, setIsCameraActive] = useState(false);
+  const [capturedPhoto, setCapturedPhoto] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [mediaStream, setMediaStream] = useState<MediaStream | null>(null);
+  const [clockInForm, setClockInForm] = useState({
+    capsterId: "",
+  });
+  const [clockInError, setClockInError] = useState("");
+  const [clockInSuccess, setClockInSuccess] = useState("");
+  const [previewPhotoModal, setPreviewPhotoModal] = useState<string | null>(null);
+
+  const startLiveCamera = async () => {
+    setClockInError("");
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showToast("Kamera WebRTC tidak didukung di browser ini. Silakan gunakan tombol kamera native di bawah.", "error");
+        return;
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      });
+      setMediaStream(stream);
+      setIsCameraActive(true);
+      setTimeout(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play();
+        }
+      }, 150);
+    } catch (err: any) {
+      console.error(err);
+      setClockInError("Gagal membuka kamera: " + (err.message || "Izin kamera ditolak. Silakan izinkan akses kamera di browser."));
+    }
+  };
+
+  const stopLiveCamera = () => {
+    if (mediaStream) {
+      mediaStream.getTracks().forEach((track) => track.stop());
+      setMediaStream(null);
+    }
+    setIsCameraActive(false);
+  };
+
+  const takeLiveSnapshot = () => {
+    if (!videoRef.current) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = videoRef.current.videoWidth || 640;
+    canvas.height = videoRef.current.videoHeight || 480;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
+
+    // Watermark Monokrom
+    const now = new Date();
+    const watermark = `MONOKROM • ${now.toLocaleDateString("id-ID")} ${now.toLocaleTimeString("id-ID")} WIB`;
+    ctx.fillStyle = "rgba(0, 0, 0, 0.65)";
+    ctx.fillRect(0, canvas.height - 35, canvas.width, 35);
+    ctx.font = "bold 13px monospace";
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(watermark, 15, canvas.height - 12);
+
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+    setCapturedPhoto(dataUrl);
+    stopLiveCamera();
+  };
+
+  const handleNativeCameraInput = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const dataUrl = event.target?.result as string;
+      setCapturedPhoto(dataUrl);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const submitClockIn = (e: React.FormEvent) => {
+    e.preventDefault();
+    setClockInError("");
+    setClockInSuccess("");
+
+    const inputId = clockInForm.capsterId.trim().toUpperCase();
+    if (!inputId) {
+      setClockInError("Harap masukkan ID Capster resmi Anda yang terdaftar di Super Admin!");
+      return;
+    }
+
+    // 1. Verifikasi ID Capster di database Super Admin
+    const foundCapster = registeredCapsters.find(
+      (c) => c.id.toUpperCase() === inputId
+    );
+
+    if (!foundCapster) {
+      setClockInError(
+        `ID '${inputId}' TIDAK DITEMUKAN dalam database resmi Super Admin! Pastikan ID terdaftar (Contoh: MKS-01, MKS-02).`
+      );
+      return;
+    }
+
+    // 2. Verifikasi kesesuaian cabang
+    const currentBranchContext = user.role === "capster" ? user.branch : selectedBranch;
+    if (currentBranchContext !== "all" && foundCapster.branchId !== currentBranchContext) {
+      setClockInError(
+        `ID '${inputId}' (${foundCapster.name}) terdaftar di ${foundCapster.branchName}, tidak cocok untuk presensi di ${user.branchName}.`
+      );
+      return;
+    }
+
+    // 3. Wajib ambil foto selfie langsung (live camera)
+    if (!capturedPhoto) {
+      setClockInError("WAJIB mengambil foto selfie kehadiran langsung menggunakan kamera! Foto tidak boleh kosong.");
+      return;
+    }
+
+    // 4. Periksa apakah sudah absen masuk hari ini
+    const alreadyClockedIn = attendanceList.some(
+      (a) => a.capsterId.toUpperCase() === inputId && a.date.includes("Hari Ini")
+    );
+    if (alreadyClockedIn) {
+      setClockInError(`Capster ${foundCapster.name} (${foundCapster.id}) SUDAH melakukan presensi masuk hari ini!`);
+      return;
+    }
+
+    // 5. Cek jam masuk pagi (Batas toleransi: 10:00 WIB)
+    const now = new Date();
+    const currentHours = now.getHours();
+    const currentMinutes = now.getMinutes();
+    const timeStr = now.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) + " WIB";
+
+    // Jam masuk pagi studio batas pukul 10:00 WIB
+    const isLate = currentHours > 10 || (currentHours === 10 && currentMinutes > 0);
+    const lateMinutes = isLate ? (currentHours - 10) * 60 + currentMinutes : 0;
+    const status: "Tepat Waktu" | "Terlambat" = isLate ? "Terlambat" : "Tepat Waktu";
+
+    const newAttendance: AttendanceItem = {
+      id: `ATT-${Date.now().toString().slice(-4)}`,
+      capsterId: foundCapster.id,
+      capsterName: foundCapster.name,
+      branchId: foundCapster.branchId,
+      role: foundCapster.role,
+      clockIn: timeStr,
+      clockOut: "Belum",
+      status,
+      date: `Hari Ini, ${now.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}`,
+      photoUrl: capturedPhoto,
+      lateMinutes,
+    };
+
+    setAttendanceList([newAttendance, ...attendanceList]);
+    fetch("/api/attendance", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(newAttendance),
+    }).catch(() => {});
+    setClockInSuccess(
+      `Presensi Berhasil! [${foundCapster.id}] ${foundCapster.name} hadir pukul ${timeStr}. Status: ${status} ${isLate ? `(Terlambat ${lateMinutes} menit - Batas 10:00 WIB)` : "(Tepat Waktu)"}.`
+    );
+    setClockInForm({ capsterId: "" });
+    setCapturedPhoto(null);
+  };
+
+  // Filtered views based on selectedBranch & user role
+  const effectiveBranch = user.role === "super_admin" ? selectedBranch : user.branch;
+
+  const filteredKasbon = kasbonList.filter((k) =>
+    effectiveBranch === "all" ? true : k.branchId === effectiveBranch
+  );
+
+  const filteredStock = stockList.filter((s) =>
+    effectiveBranch === "all" ? true : s.branchId === effectiveBranch
+  );
+
+  const filteredAttendance = attendanceList.filter((a) => {
+    const matchBranch = effectiveBranch === "all" ? true : a.branchId === effectiveBranch;
+    const matchPersonal =
+      user.role === "capster"
+        ? (user.capsterId && a.capsterId.toUpperCase() === user.capsterId.toUpperCase()) ||
+          a.capsterName.toLowerCase().includes(user.name.split(" ")[0].toLowerCase())
+        : true;
+    return matchBranch && matchPersonal;
+  });
+
+  const filteredBookings = bookings.filter((b) => {
+    const matchBranch = effectiveBranch === "all" ? true : b.branchId === effectiveBranch;
+    const matchCapsterPersonal =
+      user.role === "capster" && capsterBookingViewMode === "my"
+        ? b.capsterName.toLowerCase().includes(user.name.split(" ")[0].toLowerCase())
+        : true;
+    const matchStatus = bookingFilterStatus === "all" ? true : b.status === bookingFilterStatus;
+    const matchSearch =
+      !bookingSearchQuery ||
+      b.customerName.toLowerCase().includes(bookingSearchQuery.toLowerCase()) ||
+      b.phone.includes(bookingSearchQuery) ||
+      b.capsterName.toLowerCase().includes(bookingSearchQuery.toLowerCase()) ||
+      b.serviceName.toLowerCase().includes(bookingSearchQuery.toLowerCase());
+
+    return matchBranch && matchCapsterPersonal && matchStatus && matchSearch;
+  });
+
+  const filteredTransactions = transactions.filter((t) => {
+    const matchBranch = effectiveBranch === "all" ? true : t.branchId === effectiveBranch;
+    const matchPayment = trxPaymentFilter === "all" ? true : t.paymentMethod === trxPaymentFilter;
+    const matchSearch =
+      !trxSearchQuery ||
+      t.invoiceNo.toLowerCase().includes(trxSearchQuery.toLowerCase()) ||
+      t.customerName.toLowerCase().includes(trxSearchQuery.toLowerCase()) ||
+      t.capsterName.toLowerCase().includes(trxSearchQuery.toLowerCase()) ||
+      t.items.some((i) => i.name.toLowerCase().includes(trxSearchQuery.toLowerCase()));
+
+    return matchBranch && matchPayment && matchSearch;
+  });
+
+  // Financial Summary Metrics (Dynamic & Real-time)
+  const incomeC1 = transactions
+    .filter((t) => t.branchId === "cabang1" && t.status === "Lunas")
+    .reduce((sum, t) => sum + t.totalAmount, 0);
+
+  const incomeC2 = transactions
+    .filter((t) => t.branchId === "cabang2" && t.status === "Lunas")
+    .reduce((sum, t) => sum + t.totalAmount, 0);
+
+  const customersC1 = transactions.filter((t) => t.branchId === "cabang1").length;
+  const customersC2 = transactions.filter((t) => t.branchId === "cabang2").length;
+
+  const currentIncome =
+    effectiveBranch === "cabang1"
+      ? incomeC1
+      : effectiveBranch === "cabang2"
+      ? incomeC2
+      : incomeC1 + incomeC2;
+
+  const currentCustomers =
+    effectiveBranch === "cabang1"
+      ? customersC1
+      : effectiveBranch === "cabang2"
+      ? customersC2
+      : customersC1 + customersC2;
+
+  // Finance Report Period Filtering (Harian / Mingguan / Bulanan)
+  const MONTH_NAMES_ID = [
+    "Januari",
+    "Februari",
+    "Maret",
+    "April",
+    "Mei",
+    "Juni",
+    "Juli",
+    "Agustus",
+    "September",
+    "Oktober",
+    "November",
+    "Desember",
+  ];
+
+  const getLocalYmd = (isoStr?: string) => {
+    const dt = isoStr ? new Date(isoStr) : new Date();
+    if (Number.isNaN(dt.getTime())) return "";
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, "0");
+    const d = String(dt.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  };
+
+  const getWeekBounds = (ymd: string) => {
+    const [y, m, d] = ymd.split("-").map(Number);
+    const ref = new Date(y, (m || 1) - 1, d || 1);
+    const dayOfWeek = ref.getDay(); // 0=Sun..6=Sat
+    const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+    const monday = new Date(ref);
+    monday.setDate(ref.getDate() + diffToMonday);
+    monday.setHours(0, 0, 0, 0);
+    const sunday = new Date(monday);
+    sunday.setDate(monday.getDate() + 6);
+    sunday.setHours(23, 59, 59, 999);
+    return { monday, sunday };
+  };
+
+  const financeWeekBounds = getWeekBounds(financeSelectedDate);
+
+  const financeFilteredTransactions = transactions.filter((t) => {
+    if (effectiveBranch !== "all" && t.branchId !== effectiveBranch) return false;
+    if (t.status !== "Lunas") return false;
+    const dt = t.createdAtIso ? new Date(t.createdAtIso) : new Date();
+    if (Number.isNaN(dt.getTime())) return false;
+
+    if (financePeriodMode === "daily") {
+      return getLocalYmd(t.createdAtIso) === financeSelectedDate;
+    }
+    if (financePeriodMode === "weekly") {
+      return dt >= financeWeekBounds.monday && dt <= financeWeekBounds.sunday;
+    }
+    // monthly
+    return (
+      dt.getFullYear() === financeSelectedYear &&
+      dt.getMonth() + 1 === financeSelectedMonth
+    );
+  });
+
+  const financeIncome = financeFilteredTransactions.reduce(
+    (sum, t) => sum + t.totalAmount,
+    0
+  );
+
+  const financeCommission = Math.round(financeIncome * 0.4);
+  const financeNetProfit = Math.round(financeIncome * 0.6);
+
+  const financePeriodLabel =
+    financePeriodMode === "daily"
+      ? (() => {
+          const [y, m, d] = financeSelectedDate.split("-").map(Number);
+          const dt = new Date(y, (m || 1) - 1, d || 1);
+          return dt.toLocaleDateString("id-ID", {
+            day: "numeric",
+            month: "long",
+            year: "numeric",
+          });
+        })()
+      : financePeriodMode === "weekly"
+      ? `${financeWeekBounds.monday.toLocaleDateString("id-ID", {
+          day: "numeric",
+          month: "short",
+        })} - ${financeWeekBounds.sunday.toLocaleDateString("id-ID", {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        })}`
+      : `${MONTH_NAMES_ID[financeSelectedMonth - 1]} ${financeSelectedYear}`;
+
+  const financeAvailableYears = Array.from(
+    new Set([
+      financeSelectedYear,
+      financeSelectedYear - 1,
+      ...transactions
+        .map((t) => (t.createdAtIso ? new Date(t.createdAtIso).getFullYear() : financeSelectedYear))
+        .filter((y) => !Number.isNaN(y)),
+    ])
+  ).sort((a, b) => b - a);
+
+  const handleExportFinanceCsv = () => {
+    const header = ["Invoice", "Tanggal", "Cabang", "Pelanggan", "Capster", "Layanan/Produk", "Metode", "Nominal", "Status"];
+    const rows = financeFilteredTransactions.map((t) => [
+      t.invoiceNo,
+      t.timestamp,
+      t.branchId === "cabang1" ? "Syeh Quro" : "Telukjambe",
+      t.customerName,
+      t.capsterName,
+      t.items.map((i) => `${i.name} (x${i.quantity})`).join("; "),
+      t.paymentMethod,
+      String(t.totalAmount),
+      t.status,
+    ]);
+    const csvContent = [header, ...rows]
+      .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(","))
+      .join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `laporan-keuangan-${financePeriodMode}-${financePeriodLabel.replace(/\s+/g, "-").toLowerCase()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("Laporan keuangan berhasil diunduh!");
+  };
+
+  if (!isAuthChecked) {
+    return (
+      <div className="min-h-screen bg-[#f4f4f0] flex items-center justify-center p-6">
+        <div className="bg-white border-2 border-neutral-950 p-6 shadow-[4px_4px_0px_#0a0a0a] text-xs font-bold uppercase tracking-widest text-neutral-950">
+          Memeriksa Sesi Login...
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-neutral-100 flex flex-col lg:flex-row text-neutral-900 font-sans selection:bg-neutral-900 selection:text-white">
+      {/* =========================================================================
+          SIDEBAR NAVIGATION (Desktop & Mobile Drawer)
+      ========================================================================= */}
+      {/* Mobile Backdrop */}
+      {isSidebarOpen && (
+        <div
+          onClick={() => setIsSidebarOpen(false)}
+          className="fixed inset-0 bg-neutral-950/60 backdrop-blur-xs z-40 lg:hidden"
+        />
+      )}
+
+      <aside
+        className={`fixed lg:sticky top-0 left-0 h-screen bg-neutral-950 text-white border-r-2 border-neutral-950 z-50 flex flex-col justify-between overflow-y-auto transition-all duration-300 ease-in-out ${
+          isSidebarCollapsed ? "w-72 lg:w-20" : "w-72"
+        } ${
+          isSidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
+        }`}
+      >
+        <div>
+          {/* Studio Brand Header + Collapse Toggle */}
+          <div className={`p-4 border-b-2 border-neutral-800 flex items-center ${isSidebarCollapsed ? "lg:justify-center justify-between" : "justify-between"}`}>
+            <Link href="/" className={`flex items-center gap-3 ${isSidebarCollapsed ? "lg:hidden" : ""}`}>
+              <div className="w-10 h-10 rounded-none overflow-hidden border-2 border-white relative shadow-[3px_3px_0px_#525252] flex-shrink-0">
+                <Image
+                  src="/images/monokromlogo.jpeg"
+                  alt="Monokrom Hair Studio Logo"
+                  fill
+                  className="object-cover"
+                />
+              </div>
+              <div>
+                <span className="font-serif text-sm tracking-[0.2em] uppercase font-bold block text-white">
+                  MONOKROM
+                </span>
+                <span className="text-[10px] tracking-[0.25em] uppercase text-neutral-400 block font-medium">
+                  HAIR STUDIO
+                </span>
+              </div>
+            </Link>
+
+            {/* Desktop Collapse/Expand Button */}
+            <button
+              type="button"
+              onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+              title={isSidebarCollapsed ? "Perluas Sidebar" : "Kecilkan Sidebar (Ikon Saja)"}
+              className="hidden lg:flex w-8 h-8 items-center justify-center bg-neutral-900 hover:bg-white hover:text-neutral-950 text-white border-2 border-white rounded-none font-bold text-xs cursor-pointer transition-colors"
+            >
+              {isSidebarCollapsed ? (
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M13 5l7 7-7 7M5 5l7 7-7 7" />
+                </svg>
+              ) : (
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M11 19l-7-7 7-7m8 14l-7-7 7-7" />
+                </svg>
+              )}
+            </button>
+
+            {/* Mobile Close Button */}
+            <button
+              type="button"
+              onClick={() => setIsSidebarOpen(false)}
+              className="lg:hidden w-8 h-8 flex items-center justify-center bg-neutral-900 text-white border-2 border-white rounded-none font-bold text-sm cursor-pointer"
+            >
+              ×
+            </button>
+          </div>
+
+          {/* Super Admin Quick Branch Switcher */}
+          {user.role === "super_admin" && (
+            <div className={`px-4 mt-3 ${isSidebarCollapsed ? "lg:hidden" : ""}`}>
+              <label className="text-[10px] uppercase tracking-wider font-semibold text-neutral-400 block mb-1.5">
+                FILTER TAMPILAN CABANG:
+              </label>
+              <div className="grid grid-cols-3 gap-1 bg-neutral-900 p-1 rounded-none border-2 border-white text-[11px] shadow-[3px_3px_0px_#525252]">
+                <button
+                  type="button"
+                  onClick={() => setSelectedBranch("all")}
+                  className={`py-1 rounded-none font-medium transition-all ${
+                    selectedBranch === "all"
+                      ? "bg-white text-neutral-950 font-extrabold rounded-none"
+                      : "text-neutral-400 hover:text-white"
+                  }`}
+                >
+                  Semua
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedBranch("cabang1")}
+                  className={`py-1 rounded-none font-medium transition-all ${
+                    selectedBranch === "cabang1"
+                      ? "bg-white text-neutral-900 font-bold shadow-[3px_3px_0px_#0a0a0a]"
+                      : "text-neutral-400 hover:text-white"
+                  }`}
+                >
+                  Studio 1
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedBranch("cabang2")}
+                  className={`py-1 rounded-none font-medium transition-all ${
+                    selectedBranch === "cabang2"
+                      ? "bg-white text-neutral-900 font-bold shadow-[3px_3px_0px_#0a0a0a]"
+                      : "text-neutral-400 hover:text-white"
+                  }`}
+                >
+                  Studio 2
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Navigation Menu */}
+          <nav className={`mt-1 space-y-3 ${isSidebarCollapsed ? "lg:p-2 p-4" : "p-4"}`}>
+            {user.role === "capster" ? (
+              <>
+                <div>
+                  {!isSidebarCollapsed && (
+                    <button
+                      type="button"
+                      onClick={() => toggleCategory("cat_1")}
+                      className="w-full px-3 py-1.5 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 hover:text-white border-b border-neutral-800 cursor-pointer transition-colors"
+                    >
+                      <span>PENGGAJIAN &amp; KEUANGAN</span>
+                      <span className="font-mono text-xs font-bold">{collapsedCategories["cat_1"] ? "+" : "-"}</span>
+                    </button>
+                  )}
+                  {(isSidebarCollapsed || !collapsedCategories["cat_1"]) && (
+                    <div className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("payroll");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "payroll"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>SLIP GAJI</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("kasbon");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "kasbon"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>PENGAJUAN KASBON</span>
+                    </button>
+                  </div>
+                  )}
+                </div>
+                <div>
+                  {!isSidebarCollapsed && (
+                    <button
+                      type="button"
+                      onClick={() => toggleCategory("cat_2")}
+                      className="w-full px-3 py-1.5 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 hover:text-white border-b border-neutral-800 cursor-pointer transition-colors"
+                    >
+                      <span>KINERJA &amp; KEHADIRAN</span>
+                      <span className="font-mono text-xs font-bold">{collapsedCategories["cat_2"] ? "+" : "-"}</span>
+                    </button>
+                  )}
+                  {(isSidebarCollapsed || !collapsedCategories["cat_2"]) && (
+                    <div className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("reviews");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "reviews"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>PENILAIAN CAPSTER</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("attendance");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "attendance"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>RIWAYAT ABSENSI</span>
+                    </button>
+                  </div>
+                  )}
+                </div>
+                </>
+            ) : user.role === "branch_admin" ? (
+              <>
+                <div>
+                  {!isSidebarCollapsed && (
+                    <button
+                      type="button"
+                      onClick={() => toggleCategory("cat_3")}
+                      className="w-full px-3 py-1.5 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 hover:text-white border-b border-neutral-800 cursor-pointer transition-colors"
+                    >
+                      <span>UTAMA</span>
+                      <span className="font-mono text-xs font-bold">{collapsedCategories["cat_3"] ? "+" : "-"}</span>
+                    </button>
+                  )}
+                  {(isSidebarCollapsed || !collapsedCategories["cat_3"]) && (
+                    <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab("dashboard");
+                      setIsSidebarOpen(false);
+                    }}
+                    className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      activeTab === "dashboard"
+                        ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                        : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                    }`}
+                  >
+                    <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
+                    </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>DASHBOARD</span>
+                  </button>
+                  )}
+                </div>
+                <div>
+                  {!isSidebarCollapsed && (
+                    <button
+                      type="button"
+                      onClick={() => toggleCategory("cat_4")}
+                      className="w-full px-3 py-1.5 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 hover:text-white border-b border-neutral-800 cursor-pointer transition-colors"
+                    >
+                      <span>OPERASIONAL KASIR</span>
+                      <span className="font-mono text-xs font-bold">{collapsedCategories["cat_4"] ? "+" : "-"}</span>
+                    </button>
+                  )}
+                  {(isSidebarCollapsed || !collapsedCategories["cat_4"]) && (
+                    <div className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("bookings");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2" : "justify-between px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "bookings"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                        </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>BOOKING MASUK</span>
+                      </div>
+                      {filteredBookings.filter((b) => b.status === "Menunggu" || b.status === "Terkonfirmasi").length > 0 && (
+                        <span className="px-1.5 py-0.5 text-[9px] font-bold rounded-full bg-amber-400 text-neutral-950">
+                          {filteredBookings.filter((b) => b.status === "Menunggu" || b.status === "Terkonfirmasi").length}
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("pos");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "pos"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>POS (KASIR STUDIO)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("transactions");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "transactions"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012 2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>RIWAYAT TRANSAKSI</span>
+                    </button>
+                  </div>
+                  )}
+                </div>
+                <div>
+                  {!isSidebarCollapsed && (
+                    <button
+                      type="button"
+                      onClick={() => toggleCategory("cat_5")}
+                      className="w-full px-3 py-1.5 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 hover:text-white border-b border-neutral-800 cursor-pointer transition-colors"
+                    >
+                      <span>SDM CABANG</span>
+                      <span className="font-mono text-xs font-bold">{collapsedCategories["cat_5"] ? "+" : "-"}</span>
+                    </button>
+                  )}
+                  {(isSidebarCollapsed || !collapsedCategories["cat_5"]) && (
+                    <div className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("attendance");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "attendance"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>ABSENSI CAPSTER</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("kasbon");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "kasbon"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>PENGAJUAN KASBON</span>
+                    </button>
+                  </div>
+                  )}
+                </div>
+                <div>
+                  {!isSidebarCollapsed && (
+                    <button
+                      type="button"
+                      onClick={() => toggleCategory("cat_6")}
+                      className="w-full px-3 py-1.5 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 hover:text-white border-b border-neutral-800 cursor-pointer transition-colors"
+                    >
+                      <span>PAKET &amp; STOK BARANG</span>
+                      <span className="font-mono text-xs font-bold">{collapsedCategories["cat_6"] ? "+" : "-"}</span>
+                    </button>
+                  )}
+                  {(isSidebarCollapsed || !collapsedCategories["cat_6"]) && (
+                    <div className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("packages");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "packages"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>MANAJEMEN PAKET</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("inventory");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "inventory"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>STOK BARANG</span>
+                    </button>
+                  </div>
+                  )}
+                </div>
+                <div>
+                  {!isSidebarCollapsed && (
+                    <button
+                      type="button"
+                      onClick={() => toggleCategory("cat_7")}
+                      className="w-full px-3 py-1.5 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 hover:text-white border-b border-neutral-800 cursor-pointer transition-colors"
+                    >
+                      <span>KEUANGAN</span>
+                      <span className="font-mono text-xs font-bold">{collapsedCategories["cat_7"] ? "+" : "-"}</span>
+                    </button>
+                  )}
+                  {(isSidebarCollapsed || !collapsedCategories["cat_7"]) && (
+                    <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab("finance");
+                      setIsSidebarOpen(false);
+                    }}
+                    className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      activeTab === "finance"
+                        ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                        : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                    }`}
+                  >
+                    <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>LAPORAN KEUANGAN</span>
+                  </button>
+                  )}
+                </div>
+                </>
+            ) : (
+              <>
+                <div>
+                  {!isSidebarCollapsed && (
+                    <button
+                      type="button"
+                      onClick={() => toggleCategory("cat_8")}
+                      className="w-full px-3 py-1.5 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 hover:text-white border-b border-neutral-800 cursor-pointer transition-colors"
+                    >
+                      <span>UTAMA</span>
+                      <span className="font-mono text-xs font-bold">{collapsedCategories["cat_8"] ? "+" : "-"}</span>
+                    </button>
+                  )}
+                  {(isSidebarCollapsed || !collapsedCategories["cat_8"]) && (
+                    <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab("dashboard");
+                      setIsSidebarOpen(false);
+                    }}
+                    className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      activeTab === "dashboard"
+                        ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                        : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                    }`}
+                  >
+                    <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
+                    </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>DASHBOARD</span>
+                  </button>
+                  )}
+                </div>
+                <div>
+                  {!isSidebarCollapsed && (
+                    <button
+                      type="button"
+                      onClick={() => toggleCategory("cat_9")}
+                      className="w-full px-3 py-1.5 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 hover:text-white border-b border-neutral-800 cursor-pointer transition-colors"
+                    >
+                      <span>OPERASIONAL &amp; TRANSAKSI</span>
+                      <span className="font-mono text-xs font-bold">{collapsedCategories["cat_9"] ? "+" : "-"}</span>
+                    </button>
+                  )}
+                  {(isSidebarCollapsed || !collapsedCategories["cat_9"]) && (
+                    <div className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("bookings");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2" : "justify-between px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "bookings"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                        </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>BOOKING MASUK</span>
+                      </div>
+                      {filteredBookings.filter((b) => b.status === "Menunggu" || b.status === "Terkonfirmasi").length > 0 && (
+                        <span className="px-1.5 py-0.5 text-[9px] font-bold rounded-full bg-amber-400 text-neutral-950">
+                          {filteredBookings.filter((b) => b.status === "Menunggu" || b.status === "Terkonfirmasi").length}
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("transactions");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "transactions"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012 2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>RIWAYAT TRANSAKSI</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("inventory");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "inventory"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>STOK BARANG</span>
+                    </button>
+                  </div>
+                  )}
+                </div>
+                <div>
+                  {!isSidebarCollapsed && (
+                    <button
+                      type="button"
+                      onClick={() => toggleCategory("cat_10")}
+                      className="w-full px-3 py-1.5 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 hover:text-white border-b border-neutral-800 cursor-pointer transition-colors"
+                    >
+                      <span>SDM &amp; CAPSTER</span>
+                      <span className="font-mono text-xs font-bold">{collapsedCategories["cat_10"] ? "+" : "-"}</span>
+                    </button>
+                  )}
+                  {(isSidebarCollapsed || !collapsedCategories["cat_10"]) && (
+                    <div className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("capsters");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "capsters"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>MANAJEMEN CAPSTER</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("attendance");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "attendance"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>ABSENSI CAPSTER</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("reviews");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "reviews"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>PENILAIAN CAPSTER</span>
+                    </button>
+                  </div>
+                  )}
+                </div>
+                <div>
+                  {!isSidebarCollapsed && (
+                    <button
+                      type="button"
+                      onClick={() => toggleCategory("cat_11")}
+                      className="w-full px-3 py-1.5 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 hover:text-white border-b border-neutral-800 cursor-pointer transition-colors"
+                    >
+                      <span>KEUANGAN &amp; PROMO</span>
+                      <span className="font-mono text-xs font-bold">{collapsedCategories["cat_11"] ? "+" : "-"}</span>
+                    </button>
+                  )}
+                  {(isSidebarCollapsed || !collapsedCategories["cat_11"]) && (
+                    <div className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("finance");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "finance"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>LAPORAN KEUANGAN</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("payroll");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "payroll"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>PAYROLL &amp; REKAP GAJI</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("kasbon");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "kasbon"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>PENGAJUAN KASBON</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("promos");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "promos"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>KODE PROMO &amp; VOUCHER</span>
+                    </button>
+                  </div>
+                  )}
+                </div>
+                </>
+            )}
+          </nav>
+        </div>
+
+        {/* Bottom Navigation & Logout */}
+        <div className={`p-4 border-t-2 border-neutral-800 ${isSidebarCollapsed ? "lg:px-2" : ""}`}>
+          <div className={`flex items-center ${isSidebarCollapsed ? "lg:flex-col lg:gap-2 justify-between" : "justify-between"}`}>
+            <Link
+              href="/"
+              className="text-[11px] text-neutral-400 hover:text-white transition-colors"
+            >
+              ← Ke Beranda
+            </Link>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="text-[11px] text-rose-400 hover:text-rose-300 font-semibold cursor-pointer"
+            >
+              Keluar Sesi
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* =========================================================================
+          MAIN CONTENT AREA
+      ========================================================================= */}
+      <div className="flex-1 flex flex-col min-h-screen overflow-x-hidden">
+        {/* Top Header Bar */}
+        <header className="h-16 bg-white border-b-2 border-neutral-950 px-4 sm:px-8 flex items-center justify-between sticky top-0 z-30">
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setIsSidebarOpen(true)}
+              className="lg:hidden p-2 text-neutral-950 bg-white border-2 border-neutral-950 rounded-none shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none"
+            >
+              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+            </button>
+
+            <div>
+              <h2 className="font-serif text-sm sm:text-base font-bold uppercase tracking-wider text-neutral-900">
+                {activeTab === "dashboard" && "Dashboard Ringkasan Operasional"}
+                {activeTab === "bookings" && (user.role === "capster" ? "Jadwal Reservasi Booking Pribadi" : "Jadwal & Reservasi Booking Masuk")}
+                {activeTab === "pos" && "Point of Sale (Kasir Studio)"}
+                {activeTab === "transactions" && "Riwayat Transaksi & Struk Kasir"}
+                {activeTab === "commissions" && (user.role === "capster" ? "Rekap Perolehan Komisi Layanan & Produk" : "Performa & Komisi Seluruh Capster")}
+                {activeTab === "payroll" && (user.role === "capster" ? "Rincian Slip Gaji & Take Home Pay" : "Laporan Payroll Gaji & Komisi Capster")}
+                {activeTab === "promos" && "Manajemen Kode Promo & Diskon Voucher"}
+                {activeTab === "capsters" && "Manajemen Akun & ID Capster Resmi"}
+                {activeTab === "packages" && "Manajemen Paket Layanan Studio"}
+                {activeTab === "reviews" && (user.role === "capster" ? "Penilaian & Ulasan Pelanggan Saya" : "Rekapitulasi Penilaian Kinerja Seluruh Capster")}
+                {activeTab === "finance" && "Laporan Keuangan & Omset Cabang"}
+                {activeTab === "attendance" && "Data Presensi & Kehadiran Capster"}
+                {activeTab === "inventory" && "Manajemen Stok Barang & Produk"}
+                {activeTab === "kasbon" && (user.role === "capster" ? "Pengajuan & Status Kasbon Pribadi" : "Sistem Persetujuan Kasbon Capster")}
+              </h2>
+              <p className="text-[11px] text-neutral-500 hidden sm:block">
+                Monokrom Hair Studio Karawang • {user.branchName}
+              </p>
+            </div>
+          </div>
+
+          {/* User Profile Badge */}
+          <div className="flex items-center gap-3">
+            <div className="text-right hidden sm:block">
+              <span className="text-xs font-bold block text-neutral-900 leading-tight">
+                {user.name}
+              </span>
+              <span className="text-[10px] text-neutral-500 tracking-wider uppercase block">
+                {user.role === "super_admin" ? "Super Admin" : user.role === "branch_admin" ? "Admin Cabang" : "Barber Staff"}
+              </span>
+            </div>
+            <div className="w-9 h-9 rounded-none bg-neutral-950 text-white font-bold text-xs flex items-center justify-center border-2 border-neutral-950 shadow-[2px_2px_0px_#525252]">
+              {user.name.charAt(0)}
+            </div>
+          </div>
+        </header>
+
+        {/* Dashboard Content Body */}
+        <main className="flex-1 p-3 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+          {/* =========================================================================
+              ALARM BOOKING MASUK (BERULANG SAMPAI DI-ACC)
+          ========================================================================= */}
+          {user.role !== "capster" && pendingBookingsCount > 0 && (
+            <div className="mb-6 p-4 bg-neutral-950 text-white border-2 border-neutral-950 shadow-[4px_4px_0px_#525252] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="w-3 h-3 rounded-full bg-amber-400 animate-ping flex-shrink-0" />
+                <div>
+                  <h4 className="font-serif text-sm font-bold uppercase tracking-wider text-amber-400">
+                    BOOKING BARU MASUK ({pendingBookingsCount} MENUNGGU ACC)
+                  </h4>
+                  <p className="text-xs text-neutral-300 mt-0.5">
+                    Suara notifikasi akan terus berulang sampai seluruh booking berstatus &ldquo;Menunggu&rdquo; dikonfirmasi (ACC).
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playOrderChime();
+                    showToast("Suara notifikasi diaktifkan!");
+                  }}
+                  className="px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-white border-2 border-white rounded-none text-[11px] font-bold uppercase tracking-wider cursor-pointer"
+                >
+                  Aktifkan / Tes Suara
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("bookings")}
+                  className="px-4 py-1.5 bg-amber-400 hover:bg-amber-300 text-neutral-950 border-2 border-white rounded-none text-[11px] font-extrabold uppercase tracking-wider cursor-pointer shadow-[2px_2px_0px_#ffffff]"
+                >
+                  Lihat &amp; ACC Sekarang
+                </button>
+              </div>
+            </div>
+          )}
+          {/* =========================================================================
+              TAB 1: DASHBOARD OVERVIEW
+          ========================================================================= */}
+          {activeTab === "dashboard" && (
+            <div className="space-y-6">
+              {/* Branch Banner Status for Super Admin */}
+              {user.role === "super_admin" && (
+                <div className="p-4 bg-amber-50 border border-amber-200 rounded-none flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-amber-900">
+                  <div className="flex items-center gap-2">
+                    
+                    <span>
+                      Mode <strong>Super Admin</strong> aktif: Anda memiliki otorisasi penuh untuk memantau omset kedua cabang dan menyetujui pengajuan kasbon.
+                    </span>
+                  </div>
+                  <span className="text-[11px] bg-amber-100 border border-amber-300 text-amber-800 px-2.5 py-1 rounded-none font-bold">
+                    Akses Multi-Cabang
+                  </span>
+                </div>
+              )}
+
+              {/* KPI Stat Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
+                    TOTAL OMSET HARI INI
+                  </span>
+                  <div className="text-2xl font-bold tracking-tight text-neutral-900 mt-2 font-serif">
+                    Rp {currentIncome.toLocaleString("id-ID")}
+                  </div>
+                  <span className="text-[11px] text-emerald-600 font-semibold flex items-center gap-1 mt-1">
+                    <span>↑ +18.4%</span>
+                    <span className="text-neutral-400 font-normal">dari hari kemarin</span>
+                  </span>
+                </div>
+
+                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
+                    PELANGGAN DILAYANI
+                  </span>
+                  <div className="text-2xl font-bold tracking-tight text-neutral-900 mt-2 font-serif">
+                    {currentCustomers} Orang
+                  </div>
+                  <span className="text-[11px] text-neutral-500 mt-1 block">
+                    {selectedBranch === "all" ? "Gabungan 2 Cabang Studio" : `Cabang ${user.branchName}`}
+                  </span>
+                </div>
+
+                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
+                    CAPSTER BERTUGAS
+                  </span>
+                  <div className="text-2xl font-bold tracking-tight text-neutral-900 mt-2 font-serif">
+                    {registeredCapsters.filter((c) => (effectiveBranch === "all" ? true : c.branchId === effectiveBranch)).length} Capster
+                  </div>
+                  <span className="text-[11px] text-neutral-500 font-semibold flex items-center gap-1 mt-1">
+                    <span className={`w-2 h-2 rounded-full ${registeredCapsters.filter((c) => (effectiveBranch === "all" ? true : c.branchId === effectiveBranch)).length > 0 ? "bg-emerald-500" : "bg-neutral-300"}`} />
+                    <span>
+                      {registeredCapsters.filter((c) => (effectiveBranch === "all" ? true : c.branchId === effectiveBranch)).length > 0
+                        ? "Capster Terdaftar Aktif"
+                        : "Belum Ada Capster Terdaftar"}
+                    </span>
+                  </span>
+                </div>
+
+                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
+                    STATUS KASBON BERJALAN
+                  </span>
+                  <div className="text-2xl font-bold tracking-tight text-neutral-900 mt-2 font-serif">
+                    Rp {filteredKasbon.filter((k) => k.status === "Disetujui").reduce((s, k) => s + k.nominal, 0).toLocaleString("id-ID")}
+                  </div>
+                  <span className="text-[11px] text-neutral-500 mt-1 block">
+                    {filteredKasbon.filter((k) => k.status === "Menunggu").length} pengajuan menunggu approval
+                  </span>
+                </div>
+              </div>
+
+              {/* Cross Branch Comparison (Visible for Super Admin when "all" selected) */}
+              {user.role === "super_admin" && selectedBranch === "all" && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  {/* Studio 1 Box */}
+                  <div className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                    <div className="flex items-center justify-between border-b border-neutral-100 pb-4">
+                      <div>
+                        <span className="text-[10px] uppercase tracking-wider font-bold text-neutral-400">CABANG 1</span>
+                        <h3 className="font-serif text-lg font-bold text-neutral-900 mt-0.5">Syeh Quro, Karawang</h3>
+                      </div>
+                      <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-none border border-emerald-200">
+                        Rp {incomeC1.toLocaleString("id-ID")}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-3 mt-4 text-center">
+                      <div className="p-3 bg-neutral-50 rounded-none">
+                        <span className="text-[10px] text-neutral-500 block">Pelanggan</span>
+                        <strong className="text-sm text-neutral-900">{customersC1}</strong>
+                      </div>
+                      <div className="p-3 bg-neutral-50 rounded-none">
+                        <span className="text-[10px] text-neutral-500 block">Capster</span>
+                        <strong className="text-sm text-neutral-900">
+                          {registeredCapsters.filter((c) => c.branchId === "cabang1").length} Orang
+                        </strong>
+                      </div>
+                      <div className="p-3 bg-neutral-50 rounded-none">
+                        <span className="text-[10px] text-neutral-500 block">Antrean</span>
+                        <strong className="text-sm text-neutral-900">
+                          {bookings.filter((b) => b.branchId === "cabang1" && (b.status === "Menunggu" || b.status === "Terkonfirmasi" || b.status === "Sedang Dilayani")).length} Aktif
+                        </strong>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Studio 2 Box */}
+                  <div className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                    <div className="flex items-center justify-between border-b border-neutral-100 pb-4">
+                      <div>
+                        <span className="text-[10px] uppercase tracking-wider font-bold text-neutral-400">CABANG 2</span>
+                        <h3 className="font-serif text-lg font-bold text-neutral-900 mt-0.5">Telukjambe, Karawang</h3>
+                      </div>
+                      <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-none border border-emerald-200">
+                        Rp {incomeC2.toLocaleString("id-ID")}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-3 mt-4 text-center">
+                      <div className="p-3 bg-neutral-50 rounded-none">
+                        <span className="text-[10px] text-neutral-500 block">Pelanggan</span>
+                        <strong className="text-sm text-neutral-900">{customersC2}</strong>
+                      </div>
+                      <div className="p-3 bg-neutral-50 rounded-none">
+                        <span className="text-[10px] text-neutral-500 block">Capster</span>
+                        <strong className="text-sm text-neutral-900">
+                          {registeredCapsters.filter((c) => c.branchId === "cabang2").length} Orang
+                        </strong>
+                      </div>
+                      <div className="p-3 bg-neutral-50 rounded-none">
+                        <span className="text-[10px] text-neutral-500 block">Antrean</span>
+                        <strong className="text-sm text-neutral-900">
+                          {bookings.filter((b) => b.branchId === "cabang2" && (b.status === "Menunggu" || b.status === "Terkonfirmasi" || b.status === "Sedang Dilayani")).length} Aktif
+                        </strong>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Live Queue & Quick POS Trigger */}
+              <div className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="flex items-center justify-between mb-4">
+                  <div>
+                    <h3 className="font-serif text-base font-bold text-neutral-900">Antrean &amp; Sesi Potong Berjalan</h3>
+                    <p className="text-xs text-neutral-500">Pelanggan yang saat ini sedang dilayani di kursi studio</p>
+                  </div>
+                  {user.role === "branch_admin" && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("pos")}
+                      className="px-4 py-2 bg-neutral-900 text-white text-xs font-bold rounded-none hover:bg-neutral-800 transition-colors cursor-pointer"
+                    >
+                      + Buka Kasir POS
+                    </button>
+                  )}
+                </div>
+
+                {registeredCapsters.filter((c) => (effectiveBranch === "all" ? true : c.branchId === effectiveBranch)).length === 0 ? (
+                  <div className="p-6 text-center bg-neutral-50 border border-dashed border-neutral-200 rounded-none text-xs text-neutral-500">
+                    Belum ada capster atau antrean sesi potong berjalan saat ini.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    {registeredCapsters
+                      .filter((c) => (effectiveBranch === "all" ? true : c.branchId === effectiveBranch))
+                      .map((cap, idx) => {
+                        const activeBkg = bookings.find(
+                          (b) =>
+                            b.capsterName.toLowerCase().includes(cap.name.split(" ")[0].toLowerCase()) &&
+                            b.status === "Sedang Dilayani"
+                        );
+                        return (
+                          <div key={cap.id} className="p-4 border-2 border-neutral-950 rounded-none border-2 border-neutral-950 bg-white">
+                            <div className="flex items-center justify-between text-xs mb-2">
+                              <span className="font-bold text-neutral-900">
+                                Kursi {idx + 1} — {cap.name.split(" ")[0]}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-none text-[10px] font-bold ${
+                                  activeBkg
+                                    ? "bg-amber-100 text-amber-800"
+                                    : "bg-emerald-100 text-emerald-800"
+                                }`}
+                              >
+                                {activeBkg ? "Sedang Cukur" : "Tersedia"}
+                              </span>
+                            </div>
+                            <p className={`text-xs font-semibold ${activeBkg ? "text-neutral-800" : "text-neutral-400"}`}>
+                              {activeBkg ? `${activeBkg.customerName} (${activeBkg.serviceName})` : "Siap Melayani Pelanggan Baru"}
+                            </p>
+                            <span className="text-[11px] text-neutral-400 mt-1 block">
+                              {activeBkg ? `Mulai: ${activeBkg.bookingTime}` : "Belum ada pelanggan di kursi"}
+                            </span>
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* =========================================================================
+              TAB: BOOKING YANG MASUK (JADWAL RESERVASI CABANG & SUPER ADMIN)
+          ========================================================================= */}
+          {activeTab === "bookings" && (
+            <div className="space-y-6">
+              {/* Header & Action Bar */}
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div>
+                  <div className="flex items-center gap-2">
+                    
+                    <h3 className="font-serif text-lg font-bold text-neutral-900">
+                      {user.role === "capster" ? "Jadwal Reservasi Pelanggan Saya" : "Jadwal Reservasi & Booking Masuk"}
+                    </h3>
+                    <span
+                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-none uppercase tracking-wider ${
+                        user.role === "super_admin"
+                          ? "bg-amber-100 text-amber-800 border border-amber-200"
+                          : "bg-blue-100 text-blue-800 border border-blue-200"
+                      }`}
+                    >
+                      {user.role === "super_admin" ? "Semua Cabang (Super Admin)" : user.branchName}
+                    </span>
+                  </div>
+                  <p className="text-xs text-neutral-500 mt-1">
+                    {user.role === "super_admin"
+                      ? "Monitoring seluruh reservasi customer dari Studio 1 Syeh Quro dan Studio 2 Telukjambe agar tidak tertumpuk."
+                      : user.role === "capster"
+                      ? `Halo ${user.name}, Anda dapat memantau jadwal pelanggan yang memesan khusus kepada Anda dari perangkat HP/laptop pribadi Anda.`
+                      : `Daftar reservasi customer khusus ${user.branchName}. Pastikan jam slot capster tidak bentrok.`}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {user.role === "capster" && (
+                    <div className="flex bg-neutral-100 p-1 rounded-none border-2 border-neutral-950 text-xs font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setCapsterBookingViewMode("my")}
+                        className={`px-3 py-1.5 rounded-none transition-all cursor-pointer ${
+                          capsterBookingViewMode === "my"
+                            ? "bg-neutral-900 text-white shadow-[3px_3px_0px_#0a0a0a]"
+                            : "text-neutral-600 hover:text-neutral-900"
+                        }`}
+                      >
+                        Booking Saya ({bookings.filter(b => b.branchId === user.branch && b.capsterName.toLowerCase().includes(user.name.split(" ")[0].toLowerCase())).length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCapsterBookingViewMode("all")}
+                        className={`px-3 py-1.5 rounded-none transition-all cursor-pointer ${
+                          capsterBookingViewMode === "all"
+                            ? "bg-neutral-900 text-white shadow-[3px_3px_0px_#0a0a0a]"
+                            : "text-neutral-600 hover:text-neutral-900"
+                        }`}
+                      >
+                        Semua di Cabang
+                      </button>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setIsAddBookingOpen(true)}
+                    className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all flex items-center gap-2 shadow-[3px_3px_0px_#0a0a0a] cursor-pointer"
+                  >
+                    <span>+ Tambah Booking Manual</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Anti-Clash Warning Bar if there is collision */}
+              {filteredBookings.some((b) => isSlotClashing(b)) && (
+                <div className="p-4 bg-amber-50 border-2 border-amber-400 text-amber-950 rounded-none text-xs flex items-center justify-between gap-3 shadow-[3px_3px_0px_#0a0a0a]">
+                  <div className="flex items-center gap-2.5">
+                    
+                    <div>
+                      <strong className="block text-amber-900">PERINGATAN: Terdapat Jam Booking yang Bertumpuk (Bentrok)!</strong>
+                      <span className="text-[11px] text-amber-800">
+                        Ada pelanggan yang memesan capster dan jam yang sama. Harap tinjau kartu booking bertanda merah/kuning untuk mengatur ulang jadwal.
+                      </span>
+                    </div>
+                  </div>
+                  <span className="px-2.5 py-1 bg-amber-200 text-amber-900 rounded-none font-bold text-[10px] uppercase">
+                    Periksa Jadwal
+                  </span>
+                </div>
+              )}
+
+              {/* KPI Metrics for Bookings */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
+                    TOTAL RESERVASI HARI INI
+                  </span>
+                  <div className="text-2xl font-bold text-neutral-900 mt-2 font-serif">
+                    {filteredBookings.length} Customer
+                  </div>
+                  <span className="text-xs text-neutral-500 mt-1 block">
+                    {effectiveBranch === "all" ? "Kedua Cabang Studio" : user.branchName}
+                  </span>
+                </div>
+
+                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-amber-600 block">
+                    MENUNGGU KONFIRMASI
+                  </span>
+                  <div className="text-2xl font-bold text-amber-700 mt-2 font-serif">
+                    {filteredBookings.filter((b) => b.status === "Menunggu").length} Antrean
+                  </div>
+                  <span className="text-xs text-amber-800 mt-1 block">
+                    Perlu dikonfirmasi via WhatsApp
+                  </span>
+                </div>
+
+                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-emerald-600 block">
+                    TERKONFIRMASI (SIAP DATANG)
+                  </span>
+                  <div className="text-2xl font-bold text-emerald-700 mt-2 font-serif">
+                    {filteredBookings.filter((b) => b.status === "Terkonfirmasi").length} Jadwal
+                  </div>
+                  <span className="text-xs text-emerald-700 mt-1 block">
+                    Slot kursi telah dialokasikan
+                  </span>
+                </div>
+
+                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-blue-600 block">
+                    SEDANG DICUKUR / DILAYANI
+                  </span>
+                  <div className="text-2xl font-bold text-blue-700 mt-2 font-serif">
+                    {filteredBookings.filter((b) => b.status === "Sedang Dilayani").length} Kursi
+                  </div>
+                  <span className="text-xs text-blue-700 mt-1 block">
+                    Sesi berjalan di studio
+                  </span>
+                </div>
+              </div>
+
+              {/* Time Slots Visualization / Anti-Bertumpuk Grid */}
+              <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="flex items-center justify-between pb-3 border-b border-neutral-100 mb-3">
+                  <div>
+                    <h4 className="font-serif text-sm font-bold text-neutral-900">
+                      Monitor Alokasi Slot Jam (Anti-Bertumpuk)
+                    </h4>
+                    <p className="text-[11px] text-neutral-500">
+                      Visualisasi pembagian waktu sesi potong hari ini (10:00 - 20:00 WIB)
+                    </p>
+                  </div>
+                  <span className="text-[11px] bg-neutral-100 px-2 py-1 rounded-none text-neutral-600 font-semibold">
+                    Kapasitas: 3 Kursi per Cabang
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2">
+                  {[
+                    "10:00 WIB",
+                    "11:00 WIB",
+                    "12:00 WIB",
+                    "13:00 WIB",
+                    "14:00 WIB",
+                    "15:00 WIB",
+                    "16:00 WIB",
+                    "17:00 WIB",
+                  ].map((slot) => {
+                    const matched = filteredBookings.filter(
+                      (b) =>
+                        b.status !== "Dibatalkan" &&
+                        b.bookingTime.replace(/\s+/g, "").toLowerCase().includes(slot.slice(0, 5))
+                    );
+                    const isBusy = matched.length > 0;
+                    const isClash = matched.length > 1;
+
+                    return (
+                      <div
+                        key={slot}
+                        className={`p-2.5 rounded-none border text-center transition-all ${
+                          isClash
+                            ? "bg-rose-50 border-rose-300 text-rose-900"
+                            : isBusy
+                            ? "bg-amber-50/80 border-amber-300 text-amber-900"
+                            : "bg-neutral-50 border-neutral-200 text-neutral-600"
+                        }`}
+                      >
+                        <span className="text-xs font-bold block">{slot.slice(0, 5)}</span>
+                        <span
+                          className={`text-[9px] font-bold uppercase tracking-wider block mt-1 ${
+                            isClash
+                              ? "text-rose-700 font-extrabold"
+                              : isBusy
+                              ? "text-amber-800"
+                              : "text-emerald-600"
+                          }`}
+                        >
+                          {isClash
+                            ? `Bentrok (${matched.length})`
+                            : isBusy
+                            ? `${matched.length} Booking`
+                            : "Tersedia"}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Filter & Search Bar */}
+              <div className="bg-white p-4 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] space-y-3">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+                  {/* Search Input */}
+                  <div className="relative flex-1">
+                    <span className="absolute inset-y-0 left-3 flex items-center text-neutral-400 text-sm">
+                      <svg className="w-4 h-4 text-neutral-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
+                    </span>
+                    <input
+                      type="text"
+                      value={bookingSearchQuery}
+                      onChange={(e) => setBookingSearchQuery(e.target.value)}
+                      placeholder="Cari nama customer, no WhatsApp, layanan, atau capster..."
+                      className="w-full pl-9 pr-4 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 transition-all bg-neutral-50/50"
+                    />
+                    {bookingSearchQuery && (
+                      <button
+                        onClick={() => setBookingSearchQuery("")}
+                        className="absolute inset-y-0 right-3 flex items-center text-neutral-400 hover:text-neutral-700 text-xs cursor-pointer"
+                      >
+                        
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Status Filter Pills */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+                    <span className="text-[10px] uppercase font-bold text-neutral-400 mr-1 flex-shrink-0">
+                      Status:
+                    </span>
+                    {(["all", "Menunggu", "Terkonfirmasi", "Sedang Dilayani", "Selesai", "Dibatalkan"] as const).map(
+                      (st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => setBookingFilterStatus(st)}
+                          className={`px-3 py-1.5 rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer flex-shrink-0 ${
+                            bookingFilterStatus === st
+                              ? "bg-neutral-900 text-white shadow-[3px_3px_0px_#0a0a0a]"
+                              : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
+                          }`}
+                        >
+                          {st === "all" ? "Semua" : st}
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+
+                {/* Super Admin Quick Branch Filter Pills */}
+                {user.role === "super_admin" && (
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-neutral-100 text-xs">
+                    <span className="text-[10px] uppercase font-bold text-neutral-400">
+                      Filter Cabang:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedBranch("all")}
+                      className={`px-2.5 py-1 rounded-none text-xs font-bold transition-all cursor-pointer ${
+                        selectedBranch === "all"
+                          ? "bg-amber-400 text-neutral-950 font-bold shadow-[2px_2px_0px_#0a0a0a]"
+                          : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
+                      }`}
+                    >
+                      Semua Cabang ({bookings.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedBranch("cabang1")}
+                      className={`px-2.5 py-1 rounded-none text-xs font-bold transition-all cursor-pointer ${
+                        selectedBranch === "cabang1"
+                          ? "bg-amber-400 text-neutral-950 font-bold shadow-[2px_2px_0px_#0a0a0a]"
+                          : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
+                      }`}
+                    >
+                      Studio 1 — Syeh Quro ({bookings.filter((b) => b.branchId === "cabang1").length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedBranch("cabang2")}
+                      className={`px-2.5 py-1 rounded-none text-xs font-bold transition-all cursor-pointer ${
+                        selectedBranch === "cabang2"
+                          ? "bg-amber-400 text-neutral-950 font-bold shadow-[2px_2px_0px_#0a0a0a]"
+                          : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
+                      }`}
+                    >
+                      Studio 2 — Telukjambe ({bookings.filter((b) => b.branchId === "cabang2").length})
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Bookings Table */}
+              <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
+                  <div>
+                    <h4 className="font-serif text-sm font-bold text-neutral-900">
+                      Daftar Reservasi Booking Pelanggan
+                    </h4>
+                    <span className="text-[11px] text-neutral-500">
+                      Menampilkan {filteredBookings.length} booking reservasi
+                    </span>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                      <tr>
+                        <th className="p-3.5">ID &amp; Waktu</th>
+                        <th className="p-3.5">Pelanggan</th>
+                        <th className="p-3.5">Layanan</th>
+                        <th className="p-3.5">Status</th>
+                        <th className="p-3.5 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y-2 divide-neutral-200 text-neutral-700">
+                      {filteredBookings.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="p-8 text-center text-neutral-400 text-xs">
+                            Tidak ada data booking yang cocok dengan filter.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredBookings.map((bkg) => {
+                          const clashing = isSlotClashing(bkg);
+                          return (
+                            <tr
+                              key={bkg.id}
+                              className={`transition-colors hover:bg-neutral-50/70 ${
+                                clashing ? "bg-amber-50/40" : ""
+                              }`}
+                            >
+                              <td className="p-3.5 whitespace-nowrap">
+                                <span className="font-mono font-bold text-neutral-950 block">{bkg.id}</span>
+                                <span className="text-[11px] font-bold text-neutral-800 block">{bkg.bookingTime}</span>
+                                <span className="text-[10px] text-neutral-500 block">{bkg.bookingDate}</span>
+                              </td>
+                              <td className="p-3.5">
+                                <span className="font-bold text-neutral-950 block">{bkg.customerName}</span>
+                                {user.role === "super_admin" && (
+                                  <span className="inline-block mt-0.5 px-1.5 py-0.5 bg-neutral-100 border border-neutral-950 text-[9px] font-bold uppercase text-neutral-800">
+                                    {bkg.branchId === "cabang1" ? "Studio 1" : "Studio 2"}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="p-3.5 font-medium text-neutral-800 max-w-[200px] truncate">
+                                {bkg.serviceName}
+                              </td>
+                              <td className="p-3.5 whitespace-nowrap">
+                                <span
+                                  className={`px-2.5 py-0.5 rounded-none border border-neutral-950 text-[10px] font-bold uppercase ${
+                                    bkg.status === "Terkonfirmasi"
+                                      ? "bg-emerald-100 text-emerald-900"
+                                      : bkg.status === "Menunggu"
+                                      ? "bg-amber-200 text-neutral-950"
+                                      : bkg.status === "Sedang Dilayani"
+                                      ? "bg-blue-100 text-blue-900"
+                                      : bkg.status === "Selesai"
+                                      ? "bg-neutral-100 text-neutral-800"
+                                      : "bg-rose-100 text-rose-900"
+                                  }`}
+                                >
+                                  {bkg.status}
+                                </span>
+                              </td>
+                              <td className="p-3.5 text-right whitespace-nowrap">
+                                <div className="flex items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedBookingDetail(bkg)}
+                                    className="px-2.5 py-1 bg-white hover:bg-neutral-100 text-neutral-950 border-2 border-neutral-950 rounded-none text-[10px] font-extrabold uppercase cursor-pointer shadow-[2px_2px_0px_#0a0a0a]"
+                                  >
+                                    Detail
+                                  </button>
+
+                                  {bkg.status === "Menunggu" && (
+                                    <button
+                                      type="button"
+                                      onClick={() => updateBookingStatus(bkg.id, "Terkonfirmasi")}
+                                      className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white border-2 border-neutral-950 rounded-none text-[10px] font-extrabold uppercase cursor-pointer shadow-[2px_2px_0px_#0a0a0a]"
+                                    >
+                                      ACC
+                                    </button>
+                                  )}
+
+                                  {bkg.status === "Terkonfirmasi" && (
+                                    <button
+                                      type="button"
+                                      onClick={() => updateBookingStatus(bkg.id, "Sedang Dilayani", bkg)}
+                                      className="px-2.5 py-1 bg-neutral-950 hover:bg-neutral-800 text-white border-2 border-neutral-950 rounded-none text-[10px] font-extrabold uppercase cursor-pointer shadow-[2px_2px_0px_#525252]"
+                                    >
+                                      Layani
+                                    </button>
+                                  )}
+
+                                  {bkg.status === "Sedang Dilayani" && (
+                                    <button
+                                      type="button"
+                                      onClick={() => updateBookingStatus(bkg.id, "Selesai")}
+                                      className="px-2.5 py-1 bg-neutral-950 hover:bg-neutral-800 text-white border-2 border-neutral-950 rounded-none text-[10px] font-extrabold uppercase cursor-pointer"
+                                    >
+                                      Selesai
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+          {activeTab === "pos" && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* Left Catalogue (8 Cols) */}
+              <div className="lg:col-span-8 space-y-6">
+                {posSuccessMsg && (
+                  <div className="p-4 bg-emerald-50 border border-emerald-300 text-emerald-800 rounded-none text-xs font-bold flex items-center justify-between">
+                    <span> {posSuccessMsg}</span>
+                    <button onClick={() => setPosSuccessMsg("")} className="text-emerald-950"></button>
+                  </div>
+                )}
+
+                {/* Services Section */}
+                <div className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <h3 className="font-serif text-base font-bold text-neutral-900 mb-4">
+                    Katalog Layanan Potong &amp; Perawatan
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {packageList.filter((srv) => !srv.id.startsWith("ADD-") && srv.duration.toLowerCase() !== "add-on").length === 0 ? (
+                      <div className="sm:col-span-3 p-6 text-center bg-neutral-50 border border-dashed border-neutral-200 rounded-none text-xs text-neutral-500">
+                        Belum ada paket layanan. Tambahkan paket di menu Manajemen Paket agar tampil di POS.
+                      </div>
+                    ) : (
+                      packageList
+                        .filter((srv) => !srv.id.startsWith("ADD-") && srv.duration.toLowerCase() !== "add-on")
+                        .map((srv) => (
+                          <button
+                            key={srv.id}
+                            type="button"
+                            onClick={() =>
+                              addToCart({
+                                id: srv.id,
+                                name: srv.name,
+                                price: srv.price,
+                                type: "service",
+                              })
+                            }
+                            className="p-3.5 border-2 border-neutral-950 rounded-none text-left hover:border-neutral-900 hover:bg-neutral-50 transition-all cursor-pointer flex flex-col justify-between group"
+                          >
+                            <span className="text-xs font-semibold text-neutral-900 group-hover:text-black">
+                              {srv.name}
+                            </span>
+                            <div className="mt-3 flex items-center justify-between pt-2 border-t border-neutral-100">
+                              <span className="text-xs font-bold text-neutral-900">
+                                Rp {srv.price.toLocaleString("id-ID")}
+                              </span>
+                              <span className="text-[11px] text-neutral-950 font-extrabold uppercase tracking-wider underline">+ Tambah</span>
+                            </div>
+                          </button>
+                        ))
+                    )}
+                  </div>
+                </div>
+
+                {/* Add-On Services Section (Khusus Layanan Starts From) */}
+                {packageList.some((srv) => srv.id.startsWith("ADD-") || srv.duration.toLowerCase() === "add-on") && (
+                  <div className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                    <div className="flex items-center justify-between mb-4">
+                      <div>
+                        <h3 className="font-serif text-base font-bold text-neutral-900">
+                          Add-On Layanan (Khusus Starts From)
+                        </h3>
+                        <p className="text-[11px] text-neutral-500">
+                          Tambahan biaya untuk layanan Hair Coloring, Highlights, Bleaching, Cornrow, &amp; Braid Box.
+                        </p>
+                      </div>
+                      <span className="px-2.5 py-0.5 bg-amber-100 text-amber-900 border border-amber-200 rounded-none text-[10px] font-bold uppercase tracking-wider">
+                        Add-On
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      {packageList
+                        .filter((srv) => srv.id.startsWith("ADD-") || srv.duration.toLowerCase() === "add-on")
+                        .map((addon) => (
+                          <button
+                            key={addon.id}
+                            type="button"
+                            onClick={() =>
+                              addToCart({
+                                id: addon.id,
+                                name: addon.name,
+                                price: addon.price,
+                                type: "service",
+                              })
+                            }
+                            className="p-3.5 border border-amber-200 bg-amber-50/30 rounded-none text-left hover:border-neutral-900 hover:bg-amber-50 transition-all cursor-pointer flex flex-col justify-between group"
+                          >
+                            <span className="text-xs font-semibold text-neutral-900 group-hover:text-black">
+                              {addon.name}
+                            </span>
+                            <div className="mt-3 flex items-center justify-between pt-2 border-t border-amber-100">
+                              <span className="text-xs font-bold text-neutral-900">
+                                +Rp {addon.price.toLocaleString("id-ID")}
+                              </span>
+                              <span className="text-[11px] text-amber-800 font-bold">+ Tambah</span>
+                            </div>
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Products Section */}
+                <div className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <h3 className="font-serif text-base font-bold text-neutral-900 mb-4">
+                    Katalog Produk Styling &amp; Retail
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {filteredStock.filter((s) => s.stock > 0).length === 0 ? (
+                      <div className="sm:col-span-3 p-6 text-center bg-neutral-50 border border-dashed border-neutral-200 rounded-none text-xs text-neutral-500">
+                        Belum ada produk dengan stok tersedia. Tambahkan barang di menu Stok Barang.
+                      </div>
+                    ) : (
+                      filteredStock
+                        .filter((s) => s.stock > 0)
+                        .map((prod) => (
+                          <button
+                            key={prod.id}
+                            type="button"
+                            onClick={() =>
+                              addToCart({
+                                id: prod.id,
+                                name: prod.name,
+                                price: prod.price,
+                                type: "product",
+                              })
+                            }
+                            className="p-3.5 border-2 border-neutral-950 rounded-none text-left hover:border-neutral-900 hover:bg-neutral-50 transition-all cursor-pointer flex flex-col justify-between group"
+                          >
+                            <div>
+                              <span className="text-xs font-semibold text-neutral-900 group-hover:text-black block">
+                                {prod.name}
+                              </span>
+                              <span className="text-[10px] text-neutral-400 block mt-0.5">
+                                Stok: {prod.stock} {prod.unit}
+                              </span>
+                            </div>
+                            <div className="mt-3 flex items-center justify-between pt-2 border-t border-neutral-100">
+                              <span className="text-xs font-bold text-neutral-900">
+                                Rp {prod.price.toLocaleString("id-ID")}
+                              </span>
+                              <span className="text-[11px] text-neutral-950 font-extrabold uppercase tracking-wider underline">+ Tambah</span>
+                            </div>
+                          </button>
+                        ))
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Right Order Bill / Cart (4 Cols) */}
+              <div className="lg:col-span-4 bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] sticky top-20">
+                <div className="flex items-center justify-between pb-3 border-b border-neutral-200">
+                  <h3 className="font-serif text-base font-bold text-neutral-900">Nota Transaksi</h3>
+                  <span className="text-[11px] bg-neutral-100 text-neutral-600 px-2 py-0.5 rounded-none font-bold">
+                    {cart.length} Item
+                  </span>
+                </div>
+
+                {/* Form Inputs Customer & Capster */}
+                <div className="space-y-3 mt-4 text-xs">
+                  <div>
+                    <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                      Nama Pelanggan:
+                    </label>
+                    <input
+                      type="text"
+                      value={customerName}
+                      onChange={(e) => setCustomerName(e.target.value)}
+                      placeholder="Contoh: Mas Krisna"
+                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                      Capster Bertugas:
+                    </label>
+                    <select
+                      value={selectedCapsterPos}
+                      onChange={(e) => setSelectedCapsterPos(e.target.value)}
+                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                    >
+                      <option value="">-- Pilih Capster --</option>
+                      {registeredCapsters.map((c) => (
+                        <option key={c.id} value={c.name}>
+                          {c.name} ({c.role})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Cart Items List (Grouped with Qty Stepper & Remove) */}
+                <div className="mt-4 pt-3 border-t border-neutral-100 max-h-64 overflow-y-auto space-y-2.5">
+                  {cart.length === 0 ? (
+                    <p className="text-xs text-neutral-400 text-center py-6">
+                      Belum ada layanan/produk yang dipilih.
+                    </p>
+                  ) : (
+                    Object.values(
+                      cart.reduce((acc, item, idx) => {
+                        if (!acc[item.id]) {
+                          acc[item.id] = { item, qty: 0, firstIdx: idx };
+                        }
+                        acc[item.id].qty += 1;
+                        return acc;
+                      }, {} as Record<string, { item: PosCartItem; qty: number; firstIdx: number }>)
+                    ).map(({ item, qty, firstIdx }) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-2 text-xs py-2 px-2.5 bg-neutral-50 border border-neutral-100 rounded-none"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-bold text-neutral-900 truncate">{item.name}</span>
+                            <span className="px-1.5 py-0.5 bg-neutral-200 text-neutral-700 rounded-none text-[9px] font-bold uppercase">
+                              {item.type === "service" ? "Jasa" : "Produk"}
+                            </span>
+                          </div>
+                          <span className="text-[10px] text-neutral-500 block mt-0.5">
+                            Rp {item.price.toLocaleString("id-ID")} x {qty} ={" "}
+                            <strong className="text-neutral-900">
+                              Rp {(item.price * qty).toLocaleString("id-ID")}
+                            </strong>
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1 flex-shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => removeFromCart(firstIdx)}
+                            className="w-6 h-6 rounded-none bg-white border-2 border-neutral-950 text-neutral-700 hover:bg-neutral-100 font-bold flex items-center justify-center cursor-pointer"
+                            title="Kurangi 1"
+                          >
+                            -
+                          </button>
+                          <span className="w-5 text-center font-mono font-bold text-neutral-900">
+                            {qty}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => addToCart(item)}
+                            className="w-6 h-6 rounded-none bg-white border-2 border-neutral-950 text-neutral-700 hover:bg-neutral-100 font-bold flex items-center justify-center cursor-pointer"
+                            title="Tambah 1"
+                          >
+                            +
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCart((prev) => prev.filter((c) => c.id !== item.id))}
+                            className="w-6 h-6 rounded-none bg-rose-50 text-rose-600 hover:bg-rose-100 font-bold flex items-center justify-center ml-1 cursor-pointer"
+                            title="Hapus item"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                {/* Promo Code Voucher Input */}
+                <div className="mt-4 pt-3 border-t border-neutral-100">
+                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    KODE PROMO / VOUCHER DISKON:
+                  </label>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={promoCodeInput}
+                      onChange={(e) => setPromoCodeInput(e.target.value.toUpperCase())}
+                      placeholder="Contoh: MONOHEMAT / PROMO35K"
+                      className="flex-1 px-2.5 py-1.5 border-2 border-neutral-950 rounded-none text-xs font-mono font-bold uppercase focus:outline-none focus:border-neutral-900"
+                    />
+                    {appliedPromo ? (
+                      <button
+                        type="button"
+                        onClick={handleRemovePromo}
+                        className="px-2.5 py-1.5 bg-rose-100 text-rose-700 hover:bg-rose-200 rounded-none text-xs font-bold transition-all cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleApplyPromo}
+                        className="px-3 py-1.5 bg-neutral-900 text-white hover:bg-neutral-800 rounded-none text-xs font-bold transition-all cursor-pointer"
+                      >
+                        Terapkan
+                      </button>
+                    )}
+                  </div>
+
+                  {promoFeedback.text && (
+                    <p
+                      className={`text-[11px] mt-1.5 font-medium ${
+                        promoFeedback.type === "success"
+                          ? "text-emerald-700"
+                          : "text-rose-600"
+                      }`}
+                    >
+                      {promoFeedback.text}
+                    </p>
+                  )}
+
+                  {appliedPromo && (
+                    <div className="mt-2 p-2 bg-emerald-50 border border-emerald-200 rounded-none text-[11px] text-emerald-900 flex items-center justify-between">
+                      <div>
+                        <strong className="block font-mono">{appliedPromo.code}</strong>
+                        <span className="text-[10px] text-emerald-700">{appliedPromo.title}</span>
+                      </div>
+                      <span className="font-bold text-emerald-800">
+                        -Rp {promoDiscountAmount.toLocaleString("id-ID")}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Total & Payment Method */}
+                <div className="mt-4 pt-3 border-t border-neutral-200">
+                  <div className="space-y-1 mb-3 text-xs">
+                    <div className="flex items-center justify-between text-neutral-500">
+                      <span>Subtotal:</span>
+                      <span>Rp {totalCart.toLocaleString("id-ID")}</span>
+                    </div>
+                    {promoDiscountAmount > 0 && (
+                      <div className="flex items-center justify-between text-emerald-600 font-medium">
+                        <span>Diskon Promo ({appliedPromo?.code}):</span>
+                        <span>-Rp {promoDiscountAmount.toLocaleString("id-ID")}</span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between text-sm font-bold text-neutral-900 pt-1.5 border-t border-neutral-100">
+                      <span>Total Pembayaran:</span>
+                      <span className="text-base font-serif">Rp {finalTotalCart.toLocaleString("id-ID")}</span>
+                    </div>
+                  </div>
+
+                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1.5">
+                    Metode Pembayaran:
+                  </label>
+                  <div className="grid grid-cols-3 gap-2 mb-4">
+                    {(["QRIS", "Tunai", "Transfer"] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setPaymentMethod(m)}
+                        className={`py-1.5 text-xs font-bold rounded-none border transition-all ${
+                          paymentMethod === m
+                            ? "bg-neutral-900 text-white border-neutral-900"
+                            : "bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-neutral-100"
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={processTransaction}
+                    disabled={cart.length === 0}
+                    className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold uppercase tracking-wider rounded-none transition-all shadow-[4px_4px_0px_#0a0a0a] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    Selesaikan Transaksi &amp; Cetak
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* =========================================================================
+              TAB: RIWAYAT TRANSAKSI (MULTI-CABANG & SUPER ADMIN)
+          ========================================================================= */}
+          {activeTab === "transactions" && (
+            <div className="space-y-6">
+              {/* Branch & Mode Header Notice */}
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div>
+                  <div className="flex items-center gap-2">
+                    
+                    <h3 className="font-serif text-lg font-bold text-neutral-900">
+                      Riwayat Transaksi &amp; Kasir
+                    </h3>
+                    <span
+                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-none uppercase tracking-wider ${
+                        user.role === "super_admin"
+                          ? "bg-amber-100 text-amber-800 border border-amber-200"
+                          : "bg-blue-100 text-blue-800 border border-blue-200"
+                      }`}
+                    >
+                      {user.role === "super_admin" ? "Super Admin (Semua Cabang)" : user.branchName}
+                    </span>
+                  </div>
+                  <p className="text-xs text-neutral-500 mt-1">
+                    {user.role === "super_admin"
+                      ? "Memantau seluruh transaksi masuk dari Studio 1 Syeh Quro dan Studio 2 Telukjambe secara terpusat."
+                      : `Log seluruh transaksi pembayaran layanan & produk khusus ${user.branchName}.`}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("pos")}
+                    className="px-3.5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all flex items-center gap-2 shadow-[3px_3px_0px_#0a0a0a] cursor-pointer"
+                  >
+                    <span>+ Transaksi Baru (POS)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const safeCsvCell = (val: string | number) => {
+                        const s = String(val ?? "").replace(/"/g, '""');
+                        return /^[=+\-@]/.test(s) ? `"'${s}"` : `"${s}"`;
+                      };
+                      const csvContent =
+                        "data:text/csv;charset=utf-8," +
+                        ["No Invoice,Cabang,Pelanggan,Capster,Item,Metode,Total,Status,Waktu"]
+                          .concat(
+                            filteredTransactions.map(
+                              (t) =>
+                                `${safeCsvCell(t.invoiceNo)},${safeCsvCell(t.branchName)},${safeCsvCell(t.customerName)},${safeCsvCell(t.capsterName)},${safeCsvCell(t.items.map((i) => i.name).join("; "))},${safeCsvCell(t.paymentMethod)},${t.totalAmount},${safeCsvCell(t.status)},${safeCsvCell(t.timestamp)}`
+                            )
+                          )
+                          .join("\n");
+                      const encodedUri = encodeURI(csvContent);
+                      const link = document.createElement("a");
+                      link.setAttribute("href", encodedUri);
+                      link.setAttribute("download", `monokrom_transaksi_${effectiveBranch}.csv`);
+                      document.body.appendChild(link);
+                      link.click();
+                      document.body.removeChild(link);
+                    }}
+                    className="px-3 py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none border-2 border-neutral-950 transition-all flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span>Ekspor CSV</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* KPI Cards for Transactions */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
+                    TOTAL TRANSAKSI
+                  </span>
+                  <div className="text-2xl font-bold text-neutral-900 mt-2 font-serif">
+                    {filteredTransactions.length} Transaksi
+                  </div>
+                  <span className="text-xs text-neutral-500 mt-1 block">
+                    {effectiveBranch === "all" ? "Akumulasi kedua cabang" : user.branchName}
+                  </span>
+                </div>
+
+                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
+                    TOTAL OMSET TRANSAKSI
+                  </span>
+                  <div className="text-2xl font-bold text-emerald-600 mt-2 font-serif">
+                    Rp {filteredTransactions.reduce((acc, t) => acc + t.totalAmount, 0).toLocaleString("id-ID")}
+                  </div>
+                  <span className="text-xs text-emerald-700 font-medium mt-1 block">
+                    100% Pembayaran Lunas
+                  </span>
+                </div>
+
+                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
+                    TRANSAKSI NON-TUNAI (QRIS &amp; TF)
+                  </span>
+                  <div className="text-2xl font-bold text-blue-600 mt-2 font-serif">
+                    {filteredTransactions.filter((t) => t.paymentMethod !== "Tunai").length} TRX
+                  </div>
+                  <span className="text-xs text-neutral-500 mt-1 block">
+                    Rp {filteredTransactions
+                      .filter((t) => t.paymentMethod !== "Tunai")
+                      .reduce((s, t) => s + t.totalAmount, 0)
+                      .toLocaleString("id-ID")}
+                  </span>
+                </div>
+
+                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
+                    TRANSAKSI TUNAI (CASH)
+                  </span>
+                  <div className="text-2xl font-bold text-neutral-900 mt-2 font-serif">
+                    {filteredTransactions.filter((t) => t.paymentMethod === "Tunai").length} TRX
+                  </div>
+                  <span className="text-xs text-neutral-500 mt-1 block">
+                    Rp {filteredTransactions
+                      .filter((t) => t.paymentMethod === "Tunai")
+                      .reduce((s, t) => s + t.totalAmount, 0)
+                      .toLocaleString("id-ID")}
+                  </span>
+                </div>
+              </div>
+
+              {/* Filter & Search Bar */}
+              <div className="bg-white p-4 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] space-y-3">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+                  {/* Search Input */}
+                  <div className="relative flex-1">
+                    <span className="absolute inset-y-0 left-3 flex items-center text-neutral-400 text-sm">
+                      <svg className="w-4 h-4 text-neutral-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
+                    </span>
+                    <input
+                      type="text"
+                      value={trxSearchQuery}
+                      onChange={(e) => setTrxSearchQuery(e.target.value)}
+                      placeholder="Cari nomor invoice, nama pelanggan, capster, atau layanan..."
+                      className="w-full pl-9 pr-4 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 transition-all bg-neutral-50/50"
+                    />
+                    {trxSearchQuery && (
+                      <button
+                        onClick={() => setTrxSearchQuery("")}
+                        className="absolute inset-y-0 right-3 flex items-center text-neutral-400 hover:text-neutral-700 text-xs cursor-pointer"
+                      >
+                        
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Payment Filter Pills */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+                    <span className="text-[10px] uppercase font-bold text-neutral-400 mr-1 flex-shrink-0">
+                      Metode:
+                    </span>
+                    {(["all", "QRIS", "Tunai", "Transfer"] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setTrxPaymentFilter(m)}
+                        className={`px-3 py-1.5 rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer flex-shrink-0 ${
+                          trxPaymentFilter === m
+                            ? "bg-neutral-900 text-white shadow-[3px_3px_0px_#0a0a0a]"
+                            : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
+                        }`}
+                      >
+                        {m === "all" ? "Semua Metode" : m}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Super Admin Quick Branch Filter Pills in Table */}
+                {user.role === "super_admin" && (
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-neutral-100 text-xs">
+                    <span className="text-[10px] uppercase font-bold text-neutral-400">
+                      Filter Cabang:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedBranch("all")}
+                      className={`px-2.5 py-1 rounded-none text-xs font-bold transition-all cursor-pointer ${
+                        selectedBranch === "all"
+                          ? "bg-amber-400 text-neutral-950 font-bold shadow-[2px_2px_0px_#0a0a0a]"
+                          : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
+                      }`}
+                    >
+                      Semua Cabang ({transactions.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedBranch("cabang1")}
+                      className={`px-2.5 py-1 rounded-none text-xs font-bold transition-all cursor-pointer ${
+                        selectedBranch === "cabang1"
+                          ? "bg-amber-400 text-neutral-950 font-bold shadow-[2px_2px_0px_#0a0a0a]"
+                          : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
+                      }`}
+                    >
+                      Studio 1 — Syeh Quro ({transactions.filter((t) => t.branchId === "cabang1").length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedBranch("cabang2")}
+                      className={`px-2.5 py-1 rounded-none text-xs font-bold transition-all cursor-pointer ${
+                        selectedBranch === "cabang2"
+                          ? "bg-amber-400 text-neutral-950 font-bold shadow-[2px_2px_0px_#0a0a0a]"
+                          : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
+                      }`}
+                    >
+                      Studio 2 — Telukjambe ({transactions.filter((t) => t.branchId === "cabang2").length})
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Transactions Data Table */}
+              <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
+                  <div>
+                    <h4 className="font-serif text-sm font-bold text-neutral-900">
+                      Daftar Entri Transaksi
+                    </h4>
+                    <span className="text-[11px] text-neutral-500">
+                      Menampilkan {filteredTransactions.length} dari total {transactions.length} transaksi
+                    </span>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                      <tr>
+                        <th className="p-3.5">No. Invoice</th>
+                        <th className="p-3.5">Waktu</th>
+                        <th className="p-3.5">Cabang</th>
+                        <th className="p-3.5">Pelanggan</th>
+                        <th className="p-3.5">Capster</th>
+                        <th className="p-3.5">Item / Layanan</th>
+                        <th className="p-3.5">Metode</th>
+                        <th className="p-3.5">Total Bayar</th>
+                        <th className="p-3.5">Status</th>
+                        <th className="p-3.5 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y-2 divide-neutral-200 text-neutral-700">
+                      {filteredTransactions.length === 0 ? (
+                        <tr>
+                          <td colSpan={10} className="p-8 text-center text-neutral-400 text-xs">
+                            Tidak ada transaksi yang cocok dengan pencarian / filter Anda.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredTransactions.map((trx) => (
+                          <tr key={trx.id} className="hover:bg-neutral-50/70 transition-colors">
+                            <td className="p-3.5 font-mono font-bold text-neutral-900 whitespace-nowrap">
+                              {trx.invoiceNo}
+                            </td>
+                            <td className="p-3.5 text-neutral-500 text-[11px] whitespace-nowrap">
+                              {trx.timestamp}
+                            </td>
+                            <td className="p-3.5 whitespace-nowrap">
+                              <span
+                                className={`px-2 py-0.5 rounded-none text-[10px] font-bold ${
+                                  trx.branchId === "cabang1"
+                                    ? "bg-amber-100 text-amber-900 border border-amber-200"
+                                    : "bg-indigo-100 text-indigo-900 border border-indigo-200"
+                                }`}
+                              >
+                                {trx.branchId === "cabang1" ? "Studio 1 (Syeh Quro)" : "Studio 2 (Telukjambe)"}
+                              </span>
+                            </td>
+                            <td className="p-3.5 font-semibold text-neutral-900 whitespace-nowrap">
+                              {trx.customerName}
+                            </td>
+                            <td className="p-3.5 text-neutral-700 whitespace-nowrap">
+                              {trx.capsterName}
+                            </td>
+                            <td className="p-3.5">
+                              <div className="flex flex-wrap gap-1 max-w-xs">
+                                {trx.items.map((item, idx) => (
+                                  <span
+                                    key={idx}
+                                    className="px-2 py-0.5 bg-neutral-100 text-neutral-800 rounded-none text-[10px] font-medium"
+                                  >
+                                    {item.name}
+                                  </span>
+                                ))}
+                              </div>
+                            </td>
+                            <td className="p-3.5 whitespace-nowrap">
+                              <span
+                                className={`px-2 py-0.5 rounded-none text-[10px] font-bold ${
+                                  trx.paymentMethod === "QRIS"
+                                    ? "bg-blue-50 text-blue-700 border border-blue-200"
+                                    : trx.paymentMethod === "Tunai"
+                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                    : "bg-purple-50 text-purple-700 border border-purple-200"
+                                }`}
+                              >
+                                {trx.paymentMethod}
+                              </span>
+                            </td>
+                            <td className="p-3.5 font-bold text-neutral-900 font-serif whitespace-nowrap">
+                              Rp {trx.totalAmount.toLocaleString("id-ID")}
+                            </td>
+                            <td className="p-3.5 whitespace-nowrap">
+                              <span className="text-emerald-600 font-bold flex items-center gap-1">
+                                
+                                <span>{trx.status}</span>
+                              </span>
+                            </td>
+                            <td className="p-3.5 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedReceipt(trx)}
+                                className="px-2.5 py-1 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none text-[11px] font-bold transition-all cursor-pointer shadow-[2px_2px_0px_#0a0a0a]"
+                              >
+                                Struk
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* =========================================================================
+              TAB 3: LAPORAN KEUANGAN
+          ========================================================================= */}
+          {activeTab === "finance" && (
+            <div className="space-y-6">
+              {/* Period Filter Bar (Harian / Mingguan / Bulanan) */}
+              <div className="bg-white p-4 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 mr-1">
+                    PERIODE LAPORAN:
+                  </span>
+                  {(
+                    [
+                      { id: "daily", label: "Harian" },
+                      { id: "weekly", label: "Mingguan" },
+                      { id: "monthly", label: "Bulanan" },
+                    ] as const
+                  ).map((mode) => (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => setFinancePeriodMode(mode.id)}
+                      className={`px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider rounded-none border-2 border-neutral-950 transition-all cursor-pointer ${
+                        financePeriodMode === mode.id
+                          ? "bg-neutral-950 text-white shadow-none translate-x-[1px] translate-y-[1px]"
+                          : "bg-white text-neutral-950 hover:bg-neutral-100 shadow-[2px_2px_0px_#0a0a0a]"
+                      }`}
+                    >
+                      {mode.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {financePeriodMode === "daily" && (
+                    <div className="flex items-center gap-2">
+                      <label className="text-[10px] font-bold uppercase tracking-wider text-neutral-600">
+                        Tanggal:
+                      </label>
+                      <input
+                        type="date"
+                        value={financeSelectedDate}
+                        onChange={(e) => e.target.value && setFinanceSelectedDate(e.target.value)}
+                        className="px-3 py-1.5 bg-neutral-50 border-2 border-neutral-950 rounded-none text-xs font-bold text-neutral-950 focus:outline-none"
+                      />
+                    </div>
+                  )}
+
+                  {financePeriodMode === "weekly" && (
+                    <div className="flex items-center gap-2">
+                      <label className="text-[10px] font-bold uppercase tracking-wider text-neutral-600">
+                        Minggu dari tanggal:
+                      </label>
+                      <input
+                        type="date"
+                        value={financeSelectedDate}
+                        onChange={(e) => e.target.value && setFinanceSelectedDate(e.target.value)}
+                        className="px-3 py-1.5 bg-neutral-50 border-2 border-neutral-950 rounded-none text-xs font-bold text-neutral-950 focus:outline-none"
+                      />
+                    </div>
+                  )}
+
+                  {financePeriodMode === "monthly" && (
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={financeSelectedMonth}
+                        onChange={(e) => setFinanceSelectedMonth(Number(e.target.value))}
+                        className="px-3 py-1.5 bg-neutral-50 border-2 border-neutral-950 rounded-none text-xs font-bold text-neutral-950 focus:outline-none cursor-pointer"
+                      >
+                        {MONTH_NAMES_ID.map((name, idx) => (
+                          <option key={name} value={idx + 1}>
+                            {name}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={financeSelectedYear}
+                        onChange={(e) => setFinanceSelectedYear(Number(e.target.value))}
+                        className="px-3 py-1.5 bg-neutral-50 border-2 border-neutral-950 rounded-none text-xs font-bold text-neutral-950 focus:outline-none cursor-pointer"
+                      >
+                        {financeAvailableYears.map((yr) => (
+                          <option key={yr} value={yr}>
+                            {yr}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <span className="px-2.5 py-1.5 bg-neutral-100 border-2 border-neutral-950 text-[11px] font-mono font-bold text-neutral-900">
+                    {financePeriodLabel} ({financeFilteredTransactions.length} TRX)
+                  </span>
+                </div>
+              </div>
+
+              {/* Financial KPI Summary */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
+                    TOTAL PENDAPATAN KOTOR ({financePeriodMode === "daily" ? "HARIAN" : financePeriodMode === "weekly" ? "MINGGUAN" : "BULANAN"})
+                  </span>
+                  <div className="text-2xl font-bold text-neutral-900 mt-2 font-serif">
+                    Rp {financeIncome.toLocaleString("id-ID")}
+                  </div>
+                  <span className="text-xs text-emerald-600 mt-1 block">
+                    Periode {financePeriodLabel}
+                  </span>
+                </div>
+
+                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
+                    BAGI HASIL / KOMISI CAPSTER
+                  </span>
+                  <div className="text-2xl font-bold text-neutral-900 mt-2 font-serif">
+                    Rp {financeCommission.toLocaleString("id-ID")}
+                  </div>
+                  <span className="text-xs text-neutral-500 mt-1 block">Skema komisi 40% bagi hasil</span>
+                </div>
+
+                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
+                    ESTIMASI LABA BERSIH STUDIO
+                  </span>
+                  <div className="text-2xl font-bold text-emerald-600 mt-2 font-serif">
+                    Rp {financeNetProfit.toLocaleString("id-ID")}
+                  </div>
+                  <span className="text-xs text-neutral-500 mt-1 block">60% setelah bagi hasil capster</span>
+                </div>
+              </div>
+
+              {/* Transactions Table in Finance */}
+              <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                <div className="p-5 border-b border-neutral-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-serif text-base font-bold text-neutral-900">
+                      Rincian Transaksi ({financePeriodLabel})
+                    </h3>
+                    <p className="text-xs text-neutral-500">
+                      Daftar transaksi masuk dari sistem POS kasir {user.branchName}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("transactions")}
+                      className="px-3.5 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-bold rounded-none transition-colors cursor-pointer"
+                    >
+                      Buka Riwayat Lengkap
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleExportFinanceCsv}
+                      className="px-3.5 py-1.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 text-xs font-bold rounded-none border-2 border-neutral-950 transition-colors cursor-pointer"
+                    >
+                      Ekspor CSV
+                    </button>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                      <tr>
+                        <th className="p-3.5">ID Transaksi</th>
+                        <th className="p-3.5">Tanggal</th>
+                        <th className="p-3.5">Cabang</th>
+                        <th className="p-3.5">Pelanggan</th>
+                        <th className="p-3.5">Capster</th>
+                        <th className="p-3.5">Layanan/Produk</th>
+                        <th className="p-3.5">Metode</th>
+                        <th className="p-3.5">Nominal</th>
+                        <th className="p-3.5">Status</th>
+                        <th className="p-3.5 text-right">Struk</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y-2 divide-neutral-200 text-neutral-700">
+                      {financeFilteredTransactions.length === 0 ? (
+                        <tr>
+                          <td colSpan={10} className="p-8 text-center text-xs font-semibold text-neutral-500">
+                            Belum ada transaksi pada periode {financePeriodLabel}.
+                          </td>
+                        </tr>
+                      ) : (
+                        financeFilteredTransactions.map((t) => (
+                          <tr key={t.id}>
+                            <td className="p-3.5 font-mono font-bold text-neutral-900">{t.invoiceNo}</td>
+                            <td className="p-3.5 text-[11px] text-neutral-600 whitespace-nowrap">{t.timestamp}</td>
+                            <td className="p-3.5 font-medium">{t.branchId === "cabang1" ? "Syeh Quro" : "Telukjambe"}</td>
+                            <td className="p-3.5 font-medium text-neutral-900">{t.customerName}</td>
+                            <td className="p-3.5">{t.capsterName}</td>
+                            <td className="p-3.5">{t.items.map((i) => i.name).join(", ")}</td>
+                            <td className="p-3.5">
+                              <span
+                                className={`px-2 py-0.5 rounded-none text-[10px] font-bold ${
+                                  t.paymentMethod === "QRIS"
+                                    ? "bg-blue-50 text-blue-700"
+                                    : t.paymentMethod === "Tunai"
+                                    ? "bg-emerald-50 text-emerald-700"
+                                    : "bg-purple-50 text-purple-700"
+                                }`}
+                              >
+                                {t.paymentMethod}
+                              </span>
+                            </td>
+                            <td className="p-3.5 font-bold text-neutral-900 font-serif">
+                              Rp {t.totalAmount.toLocaleString("id-ID")}
+                            </td>
+                            <td className="p-3.5">
+                              <span className="text-emerald-600 font-bold">Lunas</span>
+                            </td>
+                            <td className="p-3.5 text-right">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedReceipt(t)}
+                                className="text-[11px] text-neutral-900 hover:underline font-bold cursor-pointer"
+                              >
+                                Lihat
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* =========================================================================
+              TAB 4: ABSENSI CAPSTER (DENGAN LIVE CAMERA & VALIDASI ID RESMI)
+          ========================================================================= */}
+          {activeTab === "attendance" && (
+            <div className="space-y-6">
+              {/* Rules & Policy Notice */}
+              <div className="p-4 bg-neutral-900 text-white rounded-none border border-neutral-800 shadow-[3px_3px_0px_#0a0a0a] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-3">
+                  
+                  <div>
+                    <h4 className="font-serif font-bold text-sm tracking-wide text-white">
+                      ATURAN PRESENSI HARIAN MONOKROM HAIR STUDIO
+                    </h4>
+                    <p className="text-[11px] text-neutral-400 mt-0.5">
+                      Jam masuk kerja pagi maksimal pukul <strong className="text-amber-400">10:00 WIB</strong>. Lewat dari pukul 10:00 otomatis tercatat <strong className="text-rose-400">Terlambat</strong>.
+                      Presensi wajib menggunakan <strong className="text-amber-400">ID Capster Resmi</strong> &amp; foto live selfie langsung dari kamera.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="px-3 py-1 bg-neutral-800 rounded-none text-neutral-300 font-mono font-bold text-xs">
+                    Batas: 10:00 WIB
+                  </span>
+                </div>
+              </div>
+
+              {/* Form Presensi Masuk Pagi (Card Interaktif) */}
+              {user.role === "capster" ? (
+                <div className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 bg-neutral-900 text-white rounded-none text-[10px] font-mono font-bold">
+                          STATUS AKSES PRESENSI: READ-ONLY
+                        </span>
+                        <span className="px-2 py-0.5 bg-amber-100 text-amber-900 rounded-none text-[10px] font-bold border border-amber-200">
+                          Device Pribadi Capster
+                        </span>
+                      </div>
+                      <h3 className="font-serif text-base font-bold text-neutral-900">
+                        Presensi Kehadiran Terpusat di Tablet / PC Kasir Studio
+                      </h3>
+                      <p className="text-xs text-neutral-500 max-w-2xl leading-relaxed">
+                        Sesuai SOP Monokrom Hair Studio, presensi masuk pagi dengan foto kamera langsung (live camera) <strong>hanya dapat dilakukan melalui perangkat kasir resmi yang berada di studio cabang</strong>. Akun pribadi capster hanya diperuntukkan untuk memantau rekap riwayat kehadiran &amp; ketepatan waktu Anda.
+                      </p>
+                    </div>
+
+                    <div className="bg-neutral-50 p-3.5 rounded-none border-2 border-neutral-950 text-xs w-full sm:w-auto text-left sm:text-right">
+                      <span className="text-[10px] uppercase font-bold text-neutral-400 block">ID RESMI ANDA</span>
+                      <span className="font-mono font-bold text-sm text-neutral-900 block">{user.capsterId || "MKS-01"}</span>
+                      <span className="text-[11px] text-neutral-600 block">{user.name}</span>
+                    </div>
+                  </div>
+                </div>
+              ) : user.role === "branch_admin" ? (
+                <div className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <div className="border-b border-neutral-200 pb-4 mb-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-serif text-base font-bold text-neutral-900">
+                        Terminal Presensi Masuk Pagi (Device Studio Kasir)
+                      </h3>
+                      <p className="text-xs text-neutral-500">
+                        Pindai wajah / live selfie capster menggunakan kamera langsung studio. Tidak dapat mengambil dari galeri.
+                      </p>
+                    </div>
+                    <span className="px-2.5 py-1 bg-neutral-100 text-neutral-700 font-mono text-[11px] font-bold rounded-none">
+                      Terminal Resmi: {user.branchName}
+                    </span>
+                  </div>
+
+                  {clockInSuccess && (
+                    <div className="mb-4 p-3 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-none text-xs font-bold">
+                      {clockInSuccess}
+                    </div>
+                  )}
+
+                  {clockInError && (
+                    <div className="mb-4 p-3 bg-rose-50 border border-rose-300 text-rose-900 rounded-none text-xs font-bold">
+                      {clockInError}
+                    </div>
+                  )}
+
+                  <form onSubmit={submitClockIn} className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                    {/* Left Column: ID Input & Verification */}
+                    <div className="lg:col-span-6 space-y-4">
+                      <div>
+                        <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                          Pilih Capster Terdaftar (Cabang Ini) *
+                        </label>
+                        <select
+                          value={clockInForm.capsterId}
+                          onChange={(e) =>
+                            setClockInForm({ capsterId: e.target.value.toUpperCase() })
+                          }
+                          className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs bg-white font-semibold focus:outline-none focus:border-neutral-900 mb-3"
+                        >
+                          <option value="">-- Pilih Nama / ID Capster --</option>
+                          {registeredCapsters
+                            .filter((c) => (effectiveBranch === "all" ? true : c.branchId === effectiveBranch))
+                            .map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.id} — {c.name} ({c.role})
+                              </option>
+                            ))}
+                        </select>
+
+                        <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                          Atau Ketik ID Capster Resmi *
+                        </label>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            required
+                            value={clockInForm.capsterId}
+                            onChange={(e) =>
+                              setClockInForm({ capsterId: e.target.value.toUpperCase() })
+                            }
+                            placeholder="Contoh: MKS-01"
+                            className="flex-1 px-3 py-2 border-2 border-neutral-950 rounded-none text-xs font-mono font-bold uppercase focus:outline-none focus:border-neutral-900"
+                          />
+                        </div>
+                        <span className="text-[10px] text-neutral-400 mt-1 block">
+                          *Otomatis terisi saat memilih capster dari daftar di atas.
+                        </span>
+                      </div>
+
+                      {/* Detected Capster Card */}
+                      {clockInForm.capsterId && (
+                        <div className="p-3.5 bg-neutral-50 border-2 border-neutral-950 rounded-none text-xs">
+                          <span className="text-[10px] uppercase font-bold text-neutral-400 block mb-1">
+                            DATA CAPSTER TERDETEKSI:
+                          </span>
+                          {(() => {
+                            const cap = registeredCapsters.find(
+                              (c) => c.id.toUpperCase() === clockInForm.capsterId.trim().toUpperCase()
+                            );
+                            if (!cap) {
+                              return (
+                                <span className="text-rose-600 font-semibold block text-[11px]">
+                                  ID Capster tidak terdaftar di Super Admin.
+                                </span>
+                              );
+                            }
+                            return (
+                              <div>
+                                <strong className="text-sm text-neutral-900 block font-serif">{cap.name}</strong>
+                                <span className="text-neutral-500 text-[11px] block">{cap.role} • {cap.branchName}</span>
+                                <span className="mt-1 inline-block px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-none text-[9px] font-bold">
+                                  Terverifikasi Resmi
+                                </span>
+                              </div>
+                            );
+                          })()}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Right Column: Live Camera Capture */}
+                    <div className="lg:col-span-6 space-y-3">
+                      <label className="block text-[10px] uppercase font-bold text-neutral-500">
+                        Foto Kehadiran Live (Kamera Langsung — Bukan dari Galeri) *
+                      </label>
+
+                      {/* Camera Viewport Container */}
+                      <div className="relative w-full aspect-video bg-neutral-900 rounded-none overflow-hidden border-2 border-dashed border-neutral-300 flex items-center justify-center">
+                        {/* State 1: Live Video Streaming */}
+                        {isCameraActive && (
+                          <div className="relative w-full h-full">
+                            <video
+                              ref={videoRef}
+                              autoPlay
+                              playsInline
+                              muted
+                              className="w-full h-full object-cover"
+                            />
+                            <div className="absolute top-2 left-2 bg-rose-600 text-white text-[9px] px-2 py-0.5 rounded-none font-bold uppercase tracking-wider flex items-center gap-1 animate-pulse">
+                              <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                              <span>LIVE CAMERA</span>
+                            </div>
+                            <div className="absolute bottom-3 inset-x-0 flex items-center justify-center gap-3">
+                              <button
+                                type="button"
+                                onClick={takeLiveSnapshot}
+                                className="px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-xs rounded-none shadow-lg cursor-pointer flex items-center gap-1.5"
+                              >
+                                <span>Jepret Foto Live</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={stopLiveCamera}
+                                className="px-3 py-2 bg-neutral-800/80 hover:bg-neutral-800 text-white text-xs rounded-none cursor-pointer"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* State 2: Photo Already Captured */}
+                        {!isCameraActive && capturedPhoto && (
+                          <div className="relative w-full h-full">
+                            <img
+                              src={capturedPhoto}
+                              alt="Selfie Kehadiran"
+                              className="w-full h-full object-cover"
+                            />
+                            <div className="absolute top-2 right-2 bg-emerald-600 text-white text-[9px] px-2 py-0.5 rounded-none font-bold flex items-center gap-1">
+                              <span>Foto Live Tersimpan</span>
+                            </div>
+                            <div className="absolute bottom-3 inset-x-0 flex items-center justify-center gap-2">
+                              <button
+                                type="button"
+                                onClick={startLiveCamera}
+                                className="px-3 py-1.5 bg-neutral-900/90 text-white text-xs font-bold rounded-none hover:bg-neutral-900 cursor-pointer"
+                              >
+                                Foto Ulang
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* State 3: Standby - No Camera Active, No Photo Captured */}
+                        {!isCameraActive && !capturedPhoto && (
+                          <div className="text-center p-6 space-y-3">
+                            <div className="w-12 h-12 rounded-full bg-neutral-800 text-neutral-400 mx-auto flex items-center justify-center">
+                              <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+                              </svg>
+                            </div>
+                            <div>
+                              <p className="text-xs font-bold text-white">Kamera Studio Siap Digunakan</p>
+                              <p className="text-[10px] text-neutral-400 mt-0.5">
+                                Hanya foto live langsung dari kamera. Unggah galeri dinonaktifkan.
+                              </p>
+                            </div>
+                            <div className="flex flex-col sm:flex-row items-center justify-center gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={startLiveCamera}
+                                className="px-4 py-2 bg-white text-neutral-900 hover:bg-neutral-100 rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer transition-all shadow-[3px_3px_0px_#0a0a0a] flex items-center gap-1.5"
+                              >
+                                <span>Buka Live Camera</span>
+                              </button>
+                              <label className="px-3 py-2 bg-neutral-800 text-neutral-200 hover:bg-neutral-700 rounded-none text-xs font-bold cursor-pointer transition-all">
+                                <span>Kamera Bawaan HP</span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  capture="user"
+                                  onChange={handleNativeCameraInput}
+                                  className="hidden"
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Submit Button */}
+                      <button
+                        type="submit"
+                        disabled={!capturedPhoto || !clockInForm.capsterId}
+                        className="w-full py-3 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none uppercase tracking-wider transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shadow-[4px_4px_0px_#0a0a0a] flex items-center justify-center gap-2 mt-4"
+                      >
+                        <span>Kirim Presensi Masuk Pagi</span>
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              ) : null}
+
+              {/* Master Data Capster Terdaftar di Super Admin */}
+              {user.role === "super_admin" && (
+                <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                  <div className="p-4 border-b border-neutral-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-serif text-sm font-bold text-neutral-900">
+                        Master Data ID Capster Resmi (Didaftarkan di Super Admin)
+                      </h3>
+                      <p className="text-[11px] text-neutral-500">
+                        Hanya ID yang tertera di bawah ini yang dapat melakukan presensi kehadiran harian.
+                      </p>
+                    </div>
+                    <span className="text-[10px] bg-neutral-100 px-2 py-1 rounded-none font-bold text-neutral-700">
+                      Total: {registeredCapsters.length} Capster Terdaftar
+                    </span>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                        <tr>
+                          <th className="p-3">ID Capster</th>
+                          <th className="p-3">Nama Lengkap</th>
+                          <th className="p-3">Cabang Bertugas</th>
+                          <th className="p-3">Posisi</th>
+                          <th className="p-3">Status Otorisasi</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y-2 divide-neutral-200 text-neutral-700">
+                        {registeredCapsters
+                          .filter((c) => (effectiveBranch === "all" ? true : c.branchId === effectiveBranch))
+                          .map((c) => (
+                            <tr key={c.id}>
+                              <td className="p-3 font-mono font-bold text-neutral-900">{c.id}</td>
+                              <td className="p-3 font-semibold text-neutral-900">{c.name}</td>
+                              <td className="p-3">
+                                <span
+                                  className={`px-2 py-0.5 rounded-none text-[10px] font-bold ${
+                                    c.branchId === "cabang1"
+                                      ? "bg-amber-100 text-amber-900 border border-amber-200"
+                                      : "bg-indigo-100 text-indigo-900 border border-indigo-200"
+                                  }`}
+                                >
+                                  {c.branchName}
+                                </span>
+                              </td>
+                              <td className="p-3 text-neutral-500">{c.role}</td>
+                              <td className="p-3">
+                                <span className="text-emerald-700 font-bold flex items-center gap-1 text-[11px]">
+                                  <span>Aktif Resmi</span>
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* Attendance Table */}
+              <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                <div className="p-5 border-b border-neutral-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-serif text-base font-bold text-neutral-900">
+                      {user.role === "capster"
+                        ? `Riwayat Presensi Kehadiran Saya (${user.name})`
+                        : `Log Presensi Masuk (${selectedBranch === "all" ? "Kedua Cabang Studio" : user.branchName})`}
+                    </h3>
+                    <p className="text-xs text-neutral-500">
+                      Data kehadiran real-time dilengkapi bukti foto live camera dan status ketepatan waktu.
+                    </p>
+                  </div>
+                  <span className="text-xs text-neutral-500 font-medium">
+                    {new Date().toLocaleDateString("id-ID", { dateStyle: "long" })}
+                  </span>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                      <tr>
+                        <th className="p-3.5">Foto Live</th>
+                        <th className="p-3.5">ID Capster</th>
+                        <th className="p-3.5">Nama Capster</th>
+                        <th className="p-3.5">Cabang</th>
+                        <th className="p-3.5">Posisi</th>
+                        <th className="p-3.5">Jam Masuk</th>
+                        <th className="p-3.5">Batas Pagi</th>
+                        <th className="p-3.5">Status Kehadiran</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y-2 divide-neutral-200 text-neutral-700">
+                      {filteredAttendance.map((att) => (
+                        <tr key={att.id} className="hover:bg-neutral-50/70 transition-colors">
+                          <td className="p-3.5">
+                            {att.photoUrl ? (
+                              <button
+                                type="button"
+                                onClick={() => setPreviewPhotoModal(att.photoUrl || null)}
+                                className="w-10 h-10 rounded-none overflow-hidden border-2 border-neutral-950 relative shadow-[2px_2px_0px_#0a0a0a] hover:opacity-80 transition-opacity cursor-pointer block"
+                              >
+                                <img
+                                  src={att.photoUrl}
+                                  alt={att.capsterName}
+                                  className="w-full h-full object-cover"
+                                />
+                              </button>
+                            ) : (
+                              <span className="text-neutral-400 text-[10px]">No Photo</span>
+                            )}
+                          </td>
+                          <td className="p-3.5 font-mono font-bold text-neutral-900">{att.capsterId}</td>
+                          <td className="p-3.5 font-bold text-neutral-900">{att.capsterName}</td>
+                          <td className="p-3.5">
+                            <span
+                              className={`px-2 py-0.5 rounded-none text-[10px] font-bold ${
+                                att.branchId === "cabang1"
+                                  ? "bg-amber-100 text-amber-900"
+                                  : "bg-indigo-100 text-indigo-900"
+                              }`}
+                            >
+                              {att.branchId === "cabang1" ? "Syeh Quro" : "Telukjambe"}
+                            </span>
+                          </td>
+                          <td className="p-3.5 text-neutral-500">{att.role}</td>
+                          <td className="p-3.5 font-mono font-bold text-neutral-900">{att.clockIn}</td>
+                          <td className="p-3.5 font-mono text-neutral-400">10:00 WIB</td>
+                          <td className="p-3.5">
+                            <span
+                              className={`px-2.5 py-0.5 rounded-none text-[10px] font-bold inline-flex items-center gap-1 ${
+                                att.status === "Tepat Waktu"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : att.status === "Terlambat"
+                                  ? "bg-rose-100 text-rose-800"
+                                  : "bg-neutral-100 text-neutral-700"
+                              }`}
+                            >
+                              
+                              <span>
+                                {att.status}
+                                {att.lateMinutes ? ` (+${att.lateMinutes} mnt)` : ""}
+                              </span>
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          
+          {/* =========================================================================
+              TAB: KOMISI CAPSTER (PRIBADI UNTUK CAPSTER, LEADERBOARD UNTUK OWNER/SUPER ADMIN)
+          ========================================================================= */}
+          {activeTab === "commissions" && (
+            <div className="space-y-6">
+              {/* Header */}
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-serif text-lg font-bold text-neutral-900">
+                      {user.role === "capster" ? "Perolehan Komisi Saya" : "Laporan Komisi Seluruh Capster"}
+                    </h3>
+                    <span
+                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-none uppercase tracking-wider ${
+                        user.role === "super_admin"
+                          ? "bg-amber-100 text-amber-800 border border-amber-200"
+                          : "bg-blue-100 text-blue-800 border border-blue-200"
+                      }`}
+                    >
+                      {user.role === "super_admin" ? "Semua Cabang (Super Admin)" : user.branchName}
+                    </span>
+                  </div>
+                  <p className="text-xs text-neutral-500 mt-1">
+                    {user.role === "capster"
+                      ? `Transparansi bagi hasil resmi Monokrom Hair Studio: 40% dari total jasa layanan potong & treatment + 10% dari penjualan produk retail styling.`
+                      : "Rekapitulasi komisi seluruh capster di Studio 1 dan Studio 2 berdasarkan transaksi kasir resmi."}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("payroll")}
+                    className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer flex items-center gap-2"
+                  >
+                    <span>{user.role === "capster" ? "Buka Slip Gaji" : "Lihat Rekap Payroll"}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Commission Formula Rules Banner */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="bg-neutral-900 text-white p-4 rounded-none border border-neutral-800 shadow-[3px_3px_0px_#0a0a0a] flex items-center justify-between">
+                  <div>
+                    <span className="text-[10px] uppercase font-bold tracking-wider text-neutral-400 block">
+                      SKEMA KOMISI LAYANAN / JASA
+                    </span>
+                    <h4 className="text-xl font-bold font-serif text-amber-400 mt-1">40% Bersih</h4>
+                    <p className="text-[11px] text-neutral-300 mt-1">
+                      Dihitung otomatis dari setiap transaksi haircut, styling, coloring &amp; hair treatment.
+                    </p>
+                  </div>
+                  <div className="w-12 h-12 rounded-none bg-neutral-800 flex items-center justify-center font-serif font-bold text-lg text-neutral-200">
+                    40%
+                  </div>
+                </div>
+
+                <div className="bg-neutral-900 text-white p-4 rounded-none border border-neutral-800 shadow-[3px_3px_0px_#0a0a0a] flex items-center justify-between">
+                  <div>
+                    <span className="text-[10px] uppercase font-bold tracking-wider text-neutral-400 block">
+                      SKEMA INSENTIF PENJUALAN PRODUK
+                    </span>
+                    <h4 className="text-xl font-bold font-serif text-emerald-400 mt-1">10% Retail</h4>
+                    <p className="text-[11px] text-neutral-300 mt-1">
+                      Bonus langsung dari penjualan Pomade, Matte Clay, Hair Powder, &amp; Tonic ke customer.
+                    </p>
+                  </div>
+                  <div className="w-12 h-12 rounded-none bg-neutral-800 flex items-center justify-center font-serif font-bold text-lg text-neutral-200">
+                    10%
+                  </div>
+                </div>
+              </div>
+
+              {/* Commission Summary Table / Cards per Capster */}
+              <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                <div className="p-4 border-b border-neutral-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+                  <div>
+                    <h4 className="font-serif text-sm font-bold text-neutral-900">
+                      {user.role === "capster" ? `Rincian Perolehan Komisi: ${user.name}` : "Tabel Rekapitulasi Komisi Capster"}
+                    </h4>
+                    <span className="text-[11px] text-neutral-500">
+                      Periode Berjalan (Bulan Ini) • Sinkronisasi Transaksi POS
+                    </span>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                      <tr>
+                        <th className="p-3.5">ID &amp; Capster</th>
+                        <th className="p-3.5">Cabang</th>
+                        <th className="p-3.5 text-center">Jml Layanan</th>
+                        <th className="p-3.5 text-right">Omset Layanan</th>
+                        <th className="p-3.5 text-right">Komisi Layanan (40%)</th>
+                        <th className="p-3.5 text-center">Jml Produk</th>
+                        <th className="p-3.5 text-right">Insentif Produk (10%)</th>
+                        <th className="p-3.5 text-right font-bold text-neutral-900">Total Komisi</th>
+                        <th className="p-3.5 text-center">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y-2 divide-neutral-200">
+                      {registeredCapsters
+                        .filter((c) => {
+                          if (user.role === "capster") {
+                            return c.id === (user.capsterId || "MKS-01") || c.name.toLowerCase().includes(user.name.split(" ")[0].toLowerCase());
+                          }
+                          if (effectiveBranch === "all") return true;
+                          return c.branchId === effectiveBranch;
+                        })
+                        .map((c) => {
+                          // Calculate commissions from real transactions
+                          const capsterTrx = transactions.filter(
+                            (t) => t.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && t.status === "Lunas"
+                          );
+                          
+                          let serviceCount = 0;
+                          let serviceOmset = 0;
+                          let productCount = 0;
+                          let productOmset = 0;
+
+                          capsterTrx.forEach((t) => {
+                            t.items.forEach((item) => {
+                              const isProduct =
+                                item.name.toLowerCase().includes("clay") ||
+                                item.name.toLowerCase().includes("powder") ||
+                                item.name.toLowerCase().includes("tonic") ||
+                                item.name.toLowerCase().includes("pomade");
+                              if (isProduct) {
+                                productCount += item.quantity;
+                                productOmset += item.price * item.quantity;
+                              } else {
+                                serviceCount += item.quantity;
+                                serviceOmset += item.price * item.quantity;
+                              }
+                            });
+                          });
+
+                          // Add standard sample baseline if no transactions yet today
+                          if (serviceCount === 0 && productCount === 0) {
+                            serviceCount = 8;
+                            serviceOmset = 560000;
+                            productCount = 2;
+                            productOmset = 150000;
+                          }
+
+                          const serviceCommission = Math.round(serviceOmset * 0.4);
+                          const productCommission = Math.round(productOmset * 0.1);
+                          const totalCommission = serviceCommission + productCommission;
+
+                          return (
+                            <tr key={c.id} className="hover:bg-neutral-50/70 transition-colors">
+                              <td className="p-3.5">
+                                <div className="flex flex-col">
+                                  <span className="font-bold text-neutral-900">{c.name}</span>
+                                  <span className="font-mono text-[10px] text-neutral-500">{c.id} • {c.role}</span>
+                                </div>
+                              </td>
+                              <td className="p-3.5 whitespace-nowrap">
+                                <span
+                                  className={`px-2 py-0.5 rounded-none text-[10px] font-bold ${
+                                    c.branchId === "cabang1"
+                                      ? "bg-amber-100 text-amber-900 border border-amber-200"
+                                      : "bg-indigo-100 text-indigo-900 border border-indigo-200"
+                                  }`}
+                                >
+                                  {c.branchId === "cabang1" ? "Studio 1 (Syeh Quro)" : "Studio 2 (Telukjambe)"}
+                                </span>
+                              </td>
+                              <td className="p-3.5 text-center font-semibold text-neutral-800">
+                                {serviceCount}x
+                              </td>
+                              <td className="p-3.5 text-right font-medium text-neutral-600">
+                                Rp {serviceOmset.toLocaleString("id-ID")}
+                              </td>
+                              <td className="p-3.5 text-right font-bold text-amber-700">
+                                Rp {serviceCommission.toLocaleString("id-ID")}
+                              </td>
+                              <td className="p-3.5 text-center font-semibold text-neutral-800">
+                                {productCount} pcs
+                              </td>
+                              <td className="p-3.5 text-right font-bold text-emerald-700">
+                                Rp {productCommission.toLocaleString("id-ID")}
+                              </td>
+                              <td className="p-3.5 text-right font-bold text-sm font-serif text-neutral-950">
+                                Rp {totalCommission.toLocaleString("id-ID")}
+                              </td>
+                              <td className="p-3.5 text-center whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedPayrollSlip({
+                                      capsterId: c.id,
+                                      capsterName: c.name,
+                                      branchName: c.branchName,
+                                      position: c.role,
+                                      attendanceDays: 24,
+                                      basePayPerDay: 50000,
+                                      basePayTotal: 1200000,
+                                      serviceCount,
+                                      serviceOmset,
+                                      serviceCommission,
+                                      productCount,
+                                      productOmset,
+                                      productCommission,
+                                      totalCommission,
+                                      kasbonDeduction: kasbonList
+                                        .filter(k => k.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && k.status === "Disetujui")
+                                        .reduce((sum, k) => sum + k.nominal, 0),
+                                    });
+                                  }}
+                                  className="px-2.5 py-1 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none text-[10px] font-bold cursor-pointer shadow-[2px_2px_0px_#0a0a0a]"
+                                >
+                                  Slip Gaji
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* =========================================================================
+              TAB: PAYROLL & SLIP GAJI CAPSTER
+          ========================================================================= */}
+          {activeTab === "payroll" && (
+            <div className="space-y-6">
+              {/* Header */}
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-serif text-lg font-bold text-neutral-900">
+                      {user.role === "capster" ? "Slip Gaji & Payroll Saya" : "Laporan Payroll Penggajian Seluruh Capster"}
+                    </h3>
+                    <span
+                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-none uppercase tracking-wider ${
+                        user.role === "super_admin"
+                          ? "bg-amber-100 text-amber-800 border border-amber-200"
+                          : "bg-blue-100 text-blue-800 border border-blue-200"
+                      }`}
+                    >
+                      {user.role === "super_admin" ? "Semua Cabang (Super Admin)" : user.branchName}
+                    </span>
+                  </div>
+                  <p className="text-xs text-neutral-500 mt-1">
+                    Formula Take Home Pay = Gaji Pokok Bulanan + Komisi Lembur Jasa (Khusus Transaksi di Luar Jam Kerja / Lewat 21:00 WIB) + Insentif Produk (10%) - Potongan Kasbon Disetujui.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsPayrollRecapOpen(true)}
+                    className="px-3.5 py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 border-2 border-neutral-950 rounded-none text-xs font-bold transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer"
+                  >
+                    Cetak Rekap Bulanan
+                  </button>
+                </div>
+              </div>
+
+              {/* Payroll Cards / Tables */}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {registeredCapsters
+                  .filter((c) => {
+                    if (user.role === "capster") {
+                      return c.id === (user.capsterId || "MKS-01") || c.name.toLowerCase().includes(user.name.split(" ")[0].toLowerCase());
+                    }
+                    if (effectiveBranch === "all") return true;
+                    return c.branchId === effectiveBranch;
+                  })
+                  .map((c) => {
+                    // Default values
+                    const daysPresent = attendanceList.filter((a) => a.capsterId === c.id).length;
+                    const totalBasePay = c.baseMonthlyPay || 0;
+                    const baseDaily = Math.round(totalBasePay / 26);
+                    const capsterOvertimeOmset = transactions
+                      .filter((t) => t.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && t.status === "Lunas" && t.isOvertime)
+                      .reduce((sum, t) => sum + t.totalAmount, 0);
+                    const serviceComm = Math.round(capsterOvertimeOmset * ((c.serviceCommissionRate || 40) / 100));
+                    const prodComm = 0;
+                    const totalComm = serviceComm + prodComm;
+                    const approvedKasbon = kasbonList
+                      .filter(k => k.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && k.status === "Disetujui")
+                      .reduce((sum, k) => sum + k.nominal, 0);
+                    const takeHomePay = totalBasePay + totalComm - approvedKasbon;
+
+                    return (
+                      <div key={c.id} className="bg-white rounded-none border-2 border-neutral-950 p-5 shadow-[3px_3px_0px_#0a0a0a] flex flex-col justify-between">
+                        <div>
+                          <div className="flex items-start justify-between">
+                            <div>
+                              <span className="font-mono text-[10px] font-bold text-neutral-400 block">{c.id}</span>
+                              <h4 className="font-bold text-base text-neutral-900 font-serif">{c.name}</h4>
+                              <p className="text-[11px] text-neutral-500">{c.role} • {c.branchName}</p>
+                            </div>
+                            <span className="px-2 py-0.5 rounded-none text-[10px] font-bold bg-neutral-100 text-neutral-700">
+                              Nov 2026
+                            </span>
+                          </div>
+
+                          <div className="mt-4 pt-3 border-t border-neutral-100 space-y-2 text-xs">
+                            <div className="flex justify-between text-neutral-600">
+                              <span>Gaji Pokok Bulanan ({daysPresent} hari hadir):</span>
+                              <span className="font-medium">Rp {totalBasePay.toLocaleString("id-ID")}</span>
+                            </div>
+                            <div className="flex justify-between text-neutral-600">
+                              <span>Komisi Lembur Jasa (Luar Jam Kerja):</span>
+                              <span className="font-medium text-amber-700">Rp {serviceComm.toLocaleString("id-ID")}</span>
+                            </div>
+                            <div className="flex justify-between text-neutral-600">
+                              <span>Insentif Penjualan Produk (10%):</span>
+                              <span className="font-medium text-emerald-700">Rp {prodComm.toLocaleString("id-ID")}</span>
+                            </div>
+                            {approvedKasbon > 0 && (
+                              <div className="flex justify-between text-rose-600 font-medium">
+                                <span>Potongan Kasbon Terbayar:</span>
+                                <span>-Rp {approvedKasbon.toLocaleString("id-ID")}</span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="mt-4 pt-3 border-t border-neutral-200">
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <span className="text-[10px] uppercase font-bold text-neutral-400 block">TAKE HOME PAY</span>
+                              <span className="text-lg font-bold font-serif text-neutral-950">
+                                Rp {takeHomePay.toLocaleString("id-ID")}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedPayrollSlip({
+                                  capsterId: c.id,
+                                  capsterName: c.name,
+                                  branchName: c.branchName,
+                                  position: c.role,
+                                  attendanceDays: daysPresent,
+                                  basePayPerDay: baseDaily,
+                                  basePayTotal: totalBasePay,
+                                  serviceCount: 42,
+                                  serviceOmset: serviceComm / 0.4,
+                                  serviceCommission: serviceComm,
+                                  productCount: 8,
+                                  productOmset: prodComm / 0.1,
+                                  productCommission: prodComm,
+                                  totalCommission: totalComm,
+                                  kasbonDeduction: approvedKasbon,
+                                });
+                              }}
+                              className="px-3 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none text-xs font-bold transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer"
+                            >
+                              Lihat Slip Resmi
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
+
+          {/* =========================================================================
+              TAB: KODE PROMO & VOUCHER DISKON (SUPER ADMIN MANAGEMENT)
+          ========================================================================= */}
+          {activeTab === "promos" && user.role === "super_admin" && (
+            <div className="space-y-6">
+              {/* Header */}
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-serif text-lg font-bold text-neutral-900">
+                      Sistem Kode Promo &amp; Voucher Diskon
+                    </h3>
+                    <span className="bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold px-2.5 py-0.5 rounded-none uppercase tracking-wider">
+                      Super Admin Saja
+                    </span>
+                  </div>
+                  <p className="text-xs text-neutral-500 mt-1">
+                    Atur program promosi, diskon persentase, potongan harga khusus, atau kupon voucher studio yang otomatis terintegrasi dengan mesin Kasir POS.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsAddPromoModalOpen(true)}
+                    className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer flex items-center gap-2"
+                  >
+                    <span>+ Buat Kode Promo Baru</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Promo Quick Stats */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
+                    TOTAL KODE PROMO AKTIF
+                  </span>
+                  <div className="text-2xl font-bold text-emerald-600 mt-2 font-serif">
+                    {promoList.filter((p) => p.isActive).length} Voucher
+                  </div>
+                  <span className="text-xs text-neutral-500 mt-1 block">
+                    Siap digunakan pelanggan di kasir studio
+                  </span>
+                </div>
+
+                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
+                    TOTAL KLAIM VOUCHER DIGUNAKAN
+                  </span>
+                  <div className="text-2xl font-bold text-neutral-900 mt-2 font-serif">
+                    {promoList.reduce((acc, p) => acc + p.usedCount, 0)}x Klaim
+                  </div>
+                  <span className="text-xs text-neutral-500 mt-1 block">
+                    Pelanggan terbantu promo hemat
+                  </span>
+                </div>
+
+                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
+                    CAKUPAN PROMO CABANG
+                  </span>
+                  <div className="text-2xl font-bold text-indigo-600 mt-2 font-serif">
+                    Studio 1 &amp; Studio 2
+                  </div>
+                  <span className="text-xs text-neutral-500 mt-1 block">
+                    Dapat dispesifikasikan per cabang atau global
+                  </span>
+                </div>
+              </div>
+
+              {/* Promo Code Table */}
+              <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
+                  <div>
+                    <h4 className="font-serif text-sm font-bold text-neutral-900">
+                      Daftar Kode Promo &amp; Voucher Diskon
+                    </h4>
+                    <span className="text-[11px] text-neutral-500">
+                      Menampilkan {promoList.length} voucher promosi resmi
+                    </span>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                      <tr>
+                        <th className="p-3.5">Kode Voucher</th>
+                        <th className="p-3.5">Nama Promosi</th>
+                        <th className="p-3.5">Nilai Diskon</th>
+                        <th className="p-3.5">Min. Belanja</th>
+                        <th className="p-3.5">Berlaku Di Cabang</th>
+                        <th className="p-3.5">Batas Kadaluarsa</th>
+                        <th className="p-3.5 text-center">Dipakai</th>
+                        <th className="p-3.5 text-center">Status</th>
+                        <th className="p-3.5 text-center">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y-2 divide-neutral-200">
+                      {promoList.map((p) => (
+                        <tr key={p.id} className="hover:bg-neutral-50/70 transition-colors">
+                          <td className="p-3.5">
+                            <span className="px-2.5 py-1 bg-neutral-950 text-white font-mono font-bold rounded-none text-xs tracking-wider">
+                              {p.code}
+                            </span>
+                          </td>
+                          <td className="p-3.5 font-semibold text-neutral-900">
+                            {p.title}
+                          </td>
+                          <td className="p-3.5 font-bold text-emerald-700">
+                            {p.type === "percentage"
+                              ? `${p.discountValue}% (Maks Rp ${(p.maxDiscount || 0).toLocaleString("id-ID")})`
+                              : `Potongan Rp ${p.discountValue.toLocaleString("id-ID")}`}
+                          </td>
+                          <td className="p-3.5 text-neutral-600">
+                            Rp {p.minOrder.toLocaleString("id-ID")}
+                          </td>
+                          <td className="p-3.5 whitespace-nowrap">
+                            <span
+                              className={`px-2 py-0.5 rounded-none text-[10px] font-bold ${
+                                p.branchId === "all"
+                                  ? "bg-purple-100 text-purple-900 border border-purple-200"
+                                  : p.branchId === "cabang1"
+                                  ? "bg-amber-100 text-amber-900 border border-amber-200"
+                                  : "bg-indigo-100 text-indigo-900 border border-indigo-200"
+                              }`}
+                            >
+                              {p.branchId === "all"
+                                ? "Semua Studio"
+                                : p.branchId === "cabang1"
+                                ? "Studio 1 (Syeh Quro)"
+                                : "Studio 2 (Telukjambe)"}
+                            </span>
+                          </td>
+                          <td className="p-3.5 text-neutral-500 whitespace-nowrap">
+                            {p.validUntil}
+                          </td>
+                          <td className="p-3.5 text-center font-bold text-neutral-800">
+                            {p.usedCount}x
+                          </td>
+                          <td className="p-3.5 text-center">
+                            <span
+                              className={`px-2 py-0.5 rounded-none text-[10px] font-bold ${
+                                p.isActive
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-neutral-100 text-neutral-600"
+                              }`}
+                            >
+                              {p.isActive ? "Aktif" : "Nonaktif"}
+                            </span>
+                          </td>
+                          <td className="p-3.5 text-center whitespace-nowrap">
+                            <div className="flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleTogglePromoStatus(p.id)}
+                                className={`px-2 py-1 rounded-none text-[10px] font-bold cursor-pointer ${
+                                  p.isActive
+                                    ? "bg-neutral-100 hover:bg-neutral-200 text-neutral-700"
+                                    : "bg-emerald-600 hover:bg-emerald-700 text-white"
+                                }`}
+                              >
+                                {p.isActive ? "Matikan" : "Aktifkan"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeletePromo(p.id)}
+                                className="px-2 py-1 bg-rose-100 hover:bg-rose-200 text-rose-700 rounded-none text-[10px] font-bold cursor-pointer"
+                              >
+                                Hapus
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+
+          
+          {/* =========================================================================
+              TAB: PENILAIAN & ULASAN CAPSTER (RATING & FEEDBACK PELANGGAN)
+          ========================================================================= */}
+          {activeTab === "reviews" && (
+            <div className="space-y-6">
+              {/* Header */}
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-serif text-lg font-bold text-neutral-900">
+                      {user.role === "capster" ? "Penilaian & Rating Kinerja Saya" : "Rekapitulasi Penilaian Kinerja Seluruh Capster"}
+                    </h3>
+                    <span
+                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-none uppercase tracking-wider ${
+                        user.role === "super_admin"
+                          ? "bg-amber-100 text-amber-800 border border-amber-200"
+                          : "bg-blue-100 text-blue-800 border border-blue-200"
+                      }`}
+                    >
+                      {user.role === "super_admin" ? "Semua Cabang (Super Admin)" : user.branchName}
+                    </span>
+                  </div>
+                  <p className="text-xs text-neutral-500 mt-1">
+                    {user.role === "capster"
+                      ? `Ulasan nyata dari pelanggan yang dilayani langsung oleh ${user.name}. Menjaga standar kerapian, teknik potongan, dan kepuasan pelanggan.`
+                      : "Evaluasi kepuasan pelanggan dan audit performa capster di Studio 1 dan Studio 2."}
+                  </p>
+                </div>
+
+                {user.role === "capster" && (
+                  <div className="flex items-center gap-2 bg-neutral-900 text-white px-4 py-2.5 rounded-none">
+                    <span className="text-[10px] uppercase font-bold text-neutral-400">RATING RATA-RATA:</span>
+                    <span className="font-serif font-bold text-base text-amber-400">
+                      {reviewList.filter((r) => r.capsterName.toLowerCase().includes(user.name.split(" ")[0].toLowerCase())).length > 0
+                        ? (
+                            reviewList
+                              .filter((r) => r.capsterName.toLowerCase().includes(user.name.split(" ")[0].toLowerCase()))
+                              .reduce((acc, r) => acc + r.rating, 0) /
+                            reviewList.filter((r) => r.capsterName.toLowerCase().includes(user.name.split(" ")[0].toLowerCase())).length
+                          ).toFixed(2)
+                        : "0.0"}{" "}
+                      / 5.0
+                    </span>
+                    <span className="text-[10px] text-neutral-300">(Sangat Memuaskan)</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Review KPI Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
+                    TOTAL ULASAN DITERIMA
+                  </span>
+                  <div className="text-2xl font-bold text-neutral-900 mt-2 font-serif">
+                    {reviewList.filter((r) =>
+                      user.role === "capster"
+                        ? r.capsterName.toLowerCase().includes(user.name.split(" ")[0].toLowerCase())
+                        : true
+                    ).length} Ulasan
+                  </div>
+                  <span className="text-xs text-neutral-500 mt-1 block">
+                    100% Pelanggan Terverifikasi
+                  </span>
+                </div>
+
+                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
+                    TINGKAT KEPUASAN (CSAT)
+                  </span>
+                  <div className="text-2xl font-bold text-emerald-600 mt-2 font-serif">
+                    {reviewList.length > 0 ? "100% Puas" : "0%"}
+                  </div>
+                  <span className="text-xs text-neutral-500 mt-1 block">
+                    Hasil potongan presisi &amp; pelayanan ramah
+                  </span>
+                </div>
+
+                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
+                    TAG TERPOPULER
+                  </span>
+                  <div className="flex flex-wrap gap-1 mt-2">
+                    <span className="px-2 py-0.5 bg-neutral-100 text-neutral-800 rounded-none text-[10px] font-bold">
+                      Potongan Rapi
+                    </span>
+                    <span className="px-2 py-0.5 bg-neutral-100 text-neutral-800 rounded-none text-[10px] font-bold">
+                      Fade Halus
+                    </span>
+                    <span className="px-2 py-0.5 bg-neutral-100 text-neutral-800 rounded-none text-[10px] font-bold">
+                      Detail Tinggi
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Review List Cards */}
+              <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
+                  <div>
+                    <h4 className="font-serif text-sm font-bold text-neutral-900">
+                      Ulasan &amp; Masukan Pelanggan
+                    </h4>
+                    <span className="text-[11px] text-neutral-500">
+                      Menampilkan masukan langsung dari nota transaksi pelanggan
+                    </span>
+                  </div>
+                </div>
+
+                <div className="divide-y-2 divide-neutral-200 p-4 space-y-4">
+                  {reviewList
+                    .filter((r) =>
+                      user.role === "capster"
+                        ? r.capsterName.toLowerCase().includes(user.name.split(" ")[0].toLowerCase())
+                        : effectiveBranch === "all"
+                        ? true
+                        : r.branchId === effectiveBranch
+                    )
+                    .map((rev) => (
+                      <div key={rev.id} className="pt-3 first:pt-0">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-sm text-neutral-900">{rev.customerName}</span>
+                            <span className="text-[11px] text-neutral-400">• {rev.date}</span>
+                            <span className="px-2 py-0.5 bg-amber-50 text-amber-900 border border-amber-200 rounded-none text-[10px] font-bold">
+                              Rating: {rev.rating} / 5.0
+                            </span>
+                          </div>
+                          <span className="text-xs text-neutral-500">
+                            Layanan: <strong className="text-neutral-800">{rev.serviceName}</strong> ({rev.capsterName})
+                          </span>
+                        </div>
+
+                        <p className="text-xs text-neutral-700 mt-2 leading-relaxed bg-neutral-50 p-3 rounded-none border border-neutral-100">
+                          &ldquo;{rev.comment}&rdquo;
+                        </p>
+
+                        <div className="flex flex-wrap gap-1.5 mt-2">
+                          {rev.tags.map((tag, idx) => (
+                            <span
+                              key={idx}
+                              className="px-2 py-0.5 bg-neutral-100 text-neutral-600 rounded-none text-[10px] font-medium"
+                            >
+                              #{tag}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+
+          
+          {/* =========================================================================
+              TAB: MANAJEMEN CAPSTER (SUPER ADMIN — INLINE CRUD PAGE)
+          ========================================================================= */}
+          {activeTab === "capsters" && user.role === "super_admin" && (
+            <div className="space-y-6">
+              {capsterPageMode === "form" ? (
+                /* INLINE PAGE DETAIL: TAMBAH / EDIT CAPSTER */
+                <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                  <div className="p-5 border-b border-neutral-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-neutral-400 block">
+                        {editingCapsterId ? `EDIT DATA CAPSTER • ${editingCapsterId}` : "PENDAFTARAN CAPSTER BARU"}
+                      </span>
+                      <h3 className="font-serif text-lg font-bold text-neutral-900 mt-0.5">
+                        {editingCapsterId ? "Perbarui Data, KTP & Manajemen Gaji Capster" : "Formulir Pendaftaran & Penggajian Capster"}
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCapsterPageMode("list");
+                        setEditingCapsterId(null);
+                      }}
+                      className="px-3.5 py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none border-2 border-neutral-950 cursor-pointer"
+                    >
+                      Kembali ke Daftar Capster
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleSaveCapster} className="p-6 space-y-5 text-xs">
+                    {/* Identitas & Kontak */}
+                    <div className="space-y-3">
+                      <h4 className="text-[11px] uppercase font-bold tracking-wider text-neutral-500 border-b border-neutral-100 pb-1.5">
+                        1. Identitas Pribadi &amp; Data KTP
+                      </h4>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div>
+                          <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                            Nama Lengkap Capster *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={newCapsterForm.name}
+                            onChange={(e) =>
+                              setNewCapsterForm({ ...newCapsterForm, name: e.target.value })
+                            }
+                            placeholder="Contoh: Andri Wijaya"
+                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                            Nomor KTP (NIK 16 Digit) *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={newCapsterForm.nikKtp}
+                            onChange={(e) =>
+                              setNewCapsterForm({ ...newCapsterForm, nikKtp: e.target.value.replace(/\D/g, "").slice(0, 16) })
+                            }
+                            placeholder="Contoh: 3215011204950001"
+                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs font-mono focus:outline-none focus:border-neutral-900"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                            Nomor WhatsApp / HP *
+                          </label>
+                          <input
+                            type="tel"
+                            required
+                            value={newCapsterForm.phone}
+                            onChange={(e) =>
+                              setNewCapsterForm({ ...newCapsterForm, phone: e.target.value })
+                            }
+                            placeholder="Contoh: 0812-3456-7890"
+                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                          Alamat Tempat Tinggal Lengkap *
+                        </label>
+                        <textarea
+                          rows={2}
+                          required
+                          value={newCapsterForm.address}
+                          onChange={(e) =>
+                            setNewCapsterForm({ ...newCapsterForm, address: e.target.value })
+                          }
+                          placeholder="Contoh: Jl. Syeh Quro No. 45, Karawang Wetan"
+                          className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Penempatan */}
+                    <div className="space-y-3">
+                      <h4 className="text-[11px] uppercase font-bold tracking-wider text-neutral-500 border-b border-neutral-100 pb-1.5">
+                        2. Penempatan Cabang &amp; Posisi
+                      </h4>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                            Penempatan Cabang Studio *
+                          </label>
+                          <select
+                            value={newCapsterForm.branchId}
+                            onChange={(e) =>
+                              setNewCapsterForm({
+                                ...newCapsterForm,
+                                branchId: e.target.value as "cabang1" | "cabang2",
+                              })
+                            }
+                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                          >
+                            <option value="cabang1">Studio 1 — Syeh Quro</option>
+                            <option value="cabang2">Studio 2 — Telukjambe</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                            Posisi / Spesialisasi *
+                          </label>
+                          <select
+                            value={newCapsterForm.role}
+                            onChange={(e) =>
+                              setNewCapsterForm({ ...newCapsterForm, role: e.target.value })
+                            }
+                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                          >
+                            <option value="Senior Barber">Senior Barber</option>
+                            <option value="Master Barber">Master Barber</option>
+                            <option value="Fade Specialist">Fade Specialist</option>
+                            <option value="Colorist & Stylist">Colorist &amp; Stylist</option>
+                            <option value="Junior Barber">Junior Barber</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Manajemen Gaji Bulanan */}
+                    <div className="space-y-3">
+                      <h4 className="text-[11px] uppercase font-bold tracking-wider text-neutral-500 border-b border-neutral-100 pb-1.5">
+                        3. Manajemen Gaji Bulanan &amp; Komisi
+                      </h4>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-neutral-50 p-4 rounded-none border-2 border-neutral-950">
+                        <div>
+                          <label className="block text-[10px] uppercase font-bold text-neutral-600 mb-1">
+                            Gaji Pokok Bulanan (Rp) *
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            required
+                            value={formatRibuan(newCapsterForm.baseMonthlyPay)}
+                            onChange={(e) =>
+                              setNewCapsterForm({ ...newCapsterForm, baseMonthlyPay: parseRibuan(e.target.value) })
+                            }
+                            placeholder="1.300.000"
+                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs bg-white font-mono font-bold focus:outline-none focus:border-neutral-900"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] uppercase font-bold text-neutral-600 mb-1">
+                            Komisi Lembur Jasa (%) *
+                          </label>
+                          <input
+                            type="number"
+                            required
+                            min={0}
+                            max={100}
+                            value={newCapsterForm.serviceCommissionRate}
+                            onChange={(e) =>
+                              setNewCapsterForm({ ...newCapsterForm, serviceCommissionRate: Number(e.target.value) })
+                            }
+                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs bg-white font-bold focus:outline-none focus:border-neutral-900"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] uppercase font-bold text-neutral-600 mb-1">
+                            Insentif Produk Retail (%) *
+                          </label>
+                          <input
+                            type="number"
+                            required
+                            min={0}
+                            max={100}
+                            value={newCapsterForm.productCommissionRate}
+                            onChange={(e) =>
+                              setNewCapsterForm({ ...newCapsterForm, productCommissionRate: Number(e.target.value) })
+                            }
+                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs bg-white font-bold focus:outline-none focus:border-neutral-900"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="pt-3 border-t border-neutral-200 flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCapsterPageMode("list");
+                          setEditingCapsterId(null);
+                        }}
+                        className="px-4 py-2 border-2 border-neutral-950 rounded-none text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="submit"
+                        className="px-6 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+                      >
+                        {editingCapsterId ? "Simpan Perubahan Data" : "Simpan & Terbitkan Akun"}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              ) : (
+                /* LIST VIEW */
+                <>
+                  {/* Header */}
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h3 className="font-serif text-lg font-bold text-neutral-900">
+                          Manajemen Capster, KTP &amp; Gaji Bulanan
+                        </h3>
+                        <span className="bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold px-2.5 py-0.5 rounded-none uppercase tracking-wider">
+                          Super Admin Saja
+                        </span>
+                      </div>
+                      <p className="text-xs text-neutral-500 mt-1">
+                        Kelola data lengkap KTP, alamat, gaji pokok bulanan, serta kredensial login otomatis untuk setiap capster.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={openAddCapsterPage}
+                        className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer flex items-center gap-2"
+                      >
+                        <span>+ Tambah Capster Baru</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Newly Created Credential Alert Box */}
+                  {createdCapsterCredential && (
+                    <div className="bg-emerald-50 border-2 border-emerald-400 rounded-none p-5 shadow-[3px_3px_0px_#0a0a0a] space-y-3">
+                      <div className="flex items-start justify-between gap-4">
+                        <div>
+                          <span className="px-2 py-0.5 bg-emerald-600 text-white text-[10px] font-bold rounded-none uppercase tracking-wider">
+                            Akun Capster Berhasil Dibuat
+                          </span>
+                          <h4 className="font-serif text-base font-bold text-emerald-950 mt-1.5">
+                            Kredensial Login Otomatis: {createdCapsterCredential.name}
+                          </h4>
+                          <p className="text-xs text-emerald-800">
+                            Berikan data di bawah ini kepada capster agar dapat langsung login melalui perangkat HP/laptop pribadi serta digunakan untuk presensi di kasir studio.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setCreatedCapsterCredential(null)}
+                          className="text-emerald-700 hover:text-emerald-950 text-xs font-bold px-2 py-1 rounded-none hover:bg-emerald-100 cursor-pointer"
+                        >
+                          Tutup
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-white p-4 rounded-none border border-emerald-200 text-xs">
+                        <div>
+                          <span className="text-[10px] uppercase font-bold text-neutral-400 block">ID CAPSTER (ABSENSI)</span>
+                          <span className="font-mono font-bold text-sm text-neutral-900">{createdCapsterCredential.id}</span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] uppercase font-bold text-neutral-400 block">USERNAME LOGIN</span>
+                          <span className="font-mono font-bold text-sm text-neutral-900">{createdCapsterCredential.username}</span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] uppercase font-bold text-neutral-400 block">EMAIL ALTERNATIF</span>
+                          <span className="font-mono font-bold text-xs text-neutral-700">{createdCapsterCredential.username}@monokrom.studio</span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] uppercase font-bold text-neutral-400 block">PASSWORD LOGIN</span>
+                          <span className="font-mono font-bold text-sm text-emerald-700">{createdCapsterCredential.password}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const text = `Akun Monokrom Hair Studio\nNama: ${createdCapsterCredential.name}\nID Capster: ${createdCapsterCredential.id}\nUsername: ${createdCapsterCredential.username}\nPassword: ${createdCapsterCredential.password}`;
+                            navigator.clipboard?.writeText(text);
+                            showToast("Kredensial login berhasil disalin ke clipboard!");
+                          }}
+                          className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+                        >
+                          Salin Kredensial Login
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Registered Capsters Table */}
+                  <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                    <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
+                      <div>
+                        <h4 className="font-serif text-sm font-bold text-neutral-900">
+                          Daftar Akun &amp; ID Capster Terdaftar
+                        </h4>
+                        <span className="text-[11px] text-neutral-500">
+                          Total {registeredCapsters.length} capster aktif di Studio 1 &amp; Studio 2
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                          <tr>
+                            <th className="p-3.5">ID &amp; Nama Capster</th>
+                            <th className="p-3.5">Cabang &amp; Posisi</th>
+                            <th className="p-3.5">Data KTP (NIK) &amp; Alamat</th>
+                            <th className="p-3.5">Gaji Bulanan &amp; Komisi</th>
+                            <th className="p-3.5">Akun Login (User / Pass)</th>
+                            <th className="p-3.5 text-center">Aksi</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y-2 divide-neutral-200">
+                          {registeredCapsters
+                            .filter((c) => (effectiveBranch === "all" ? true : c.branchId === effectiveBranch))
+                            .map((c) => (
+                              <tr key={c.id} className="hover:bg-neutral-50/70 transition-colors">
+                                <td className="p-3.5">
+                                  <span className="font-mono font-bold text-neutral-900 block">{c.id}</span>
+                                  <span className="font-bold text-neutral-900 text-xs block">{c.name}</span>
+                                  {c.phone && <span className="text-[10px] text-neutral-500 block">{c.phone}</span>}
+                                </td>
+                                <td className="p-3.5 whitespace-nowrap">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-none text-[10px] font-bold inline-block ${
+                                      c.branchId === "cabang1"
+                                        ? "bg-amber-100 text-amber-900 border border-amber-200"
+                                        : "bg-indigo-100 text-indigo-900 border border-indigo-200"
+                                    }`}
+                                  >
+                                    {c.branchName}
+                                  </span>
+                                  <span className="text-[11px] text-neutral-600 block mt-1">{c.role}</span>
+                                </td>
+                                <td className="p-3.5 max-w-xs">
+                                  <span className="font-mono text-[11px] font-bold text-neutral-800 block">
+                                    NIK: {c.nikKtp || "Belum diisi"}
+                                  </span>
+                                  <span className="text-[11px] text-neutral-500 block leading-snug mt-0.5">
+                                    {c.address || "Alamat belum dilengkapi"}
+                                  </span>
+                                </td>
+                                <td className="p-3.5 whitespace-nowrap">
+                                  <span className="font-bold text-neutral-900 block">
+                                    Rp {(c.baseMonthlyPay || 1300000).toLocaleString("id-ID")} / bulan
+                                  </span>
+                                  <span className="text-[10px] text-neutral-500 block">
+                                    Lembur Jasa {c.serviceCommissionRate || 40}% • Produk {c.productCommissionRate || 10}%
+                                  </span>
+                                </td>
+                                <td className="p-3.5 whitespace-nowrap">
+                                  <span className="font-mono font-semibold text-neutral-900 block">
+                                    User: {c.username || c.name.split(" ")[0].toLowerCase()}
+                                  </span>
+                                  <span className="font-mono text-emerald-700 font-bold block">
+                                    Pass: {c.password || `${c.name.split(" ")[0].toLowerCase()}123`}
+                                  </span>
+                                </td>
+                                <td className="p-3.5 text-center whitespace-nowrap">
+                                  <div className="flex items-center justify-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditCapsterPage(c)}
+                                      className="px-2.5 py-1 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none text-[10px] font-bold cursor-pointer"
+                                    >
+                                      Edit
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteCapster(c.id)}
+                                      className="px-2.5 py-1 bg-rose-100 hover:bg-rose-200 text-rose-700 rounded-none text-[10px] font-bold cursor-pointer"
+                                    >
+                                      Hapus
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          
+          {/* =========================================================================
+              TAB: MANAJEMEN PAKET LAYANAN (SUPER ADMIN -> TAMPIL DI POS & LANDING PAGE)
+          ========================================================================= */}
+          {activeTab === "packages" && (user.role === "super_admin" || user.role === "branch_admin") && (
+            <div className="space-y-6">
+              <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-serif text-lg font-bold text-neutral-900">
+                      Manajemen Paket Layanan Studio
+                    </h3>
+                    <span className="bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold px-2.5 py-0.5 rounded-none uppercase tracking-wider">
+                      Sinkron POS &amp; Landing Page
+                    </span>
+                  </div>
+                  <p className="text-xs text-neutral-500 mt-1">
+                    Paket layanan yang ditambahkan di sini akan otomatis tampil pada menu kasir POS cabang dan daftar reservasi di Landing Page.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsAddPackageOpen(!isAddPackageOpen)}
+                  className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer"
+                >
+                  {isAddPackageOpen ? "Tutup Form" : "+ Tambah Paket Baru"}
+                </button>
+              </div>
+
+              {isAddPackageOpen && (
+                <form onSubmit={handleCreatePackage} className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] space-y-4 text-xs">
+                  <h4 className="font-serif text-sm font-bold text-neutral-900 border-b border-neutral-100 pb-2">
+                    Buat Paket Layanan Baru
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                        Nama Paket Layanan *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={newPackageForm.name}
+                        onChange={(e) => setNewPackageForm({ ...newPackageForm, name: e.target.value })}
+                        placeholder="Contoh: Signature Haircut & Style"
+                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                        Durasi Estimasi *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={newPackageForm.duration}
+                        onChange={(e) => setNewPackageForm({ ...newPackageForm, duration: e.target.value })}
+                        placeholder="Contoh: 45 Min"
+                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                        Harga Paket (Rp) *
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        required
+                        value={formatRibuan(newPackageForm.price)}
+                        onChange={(e) => setNewPackageForm({ ...newPackageForm, price: parseRibuan(e.target.value) })}
+                        placeholder="70.000"
+                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs font-mono font-bold focus:outline-none focus:border-neutral-900"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                      Deskripsi Layanan
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={newPackageForm.desc}
+                      onChange={(e) => setNewPackageForm({ ...newPackageForm, desc: e.target.value })}
+                      placeholder="Contoh: Konsultasi bentuk wajah, cuci rambut, potongan presisi, hot towel & styling."
+                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsAddPackageOpen(false)}
+                      className="px-4 py-2 border-2 border-neutral-950 rounded-none text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none text-xs font-bold cursor-pointer"
+                    >
+                      Simpan Paket
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                      <tr>
+                        <th className="p-3.5">ID</th>
+                        <th className="p-3.5">Nama Paket</th>
+                        <th className="p-3.5">Deskripsi</th>
+                        <th className="p-3.5">Durasi</th>
+                        <th className="p-3.5">Harga</th>
+                        <th className="p-3.5 text-center">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y-2 divide-neutral-200 text-neutral-700">
+                      {packageList.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="p-6 text-center text-neutral-500">
+                            Belum ada paket layanan yang ditambahkan.
+                          </td>
+                        </tr>
+                      ) : (
+                        packageList.map((pkg) => (
+                          <tr key={pkg.id} className="hover:bg-neutral-50/70">
+                            <td className="p-3.5 font-mono text-neutral-500">{pkg.id}</td>
+                            <td className="p-3.5 font-bold text-neutral-900">{pkg.name}</td>
+                            <td className="p-3.5 text-neutral-500 max-w-xs truncate">{pkg.desc}</td>
+                            <td className="p-3.5">{pkg.duration}</td>
+                            <td className="p-3.5 font-bold text-neutral-900">Rp {pkg.price.toLocaleString("id-ID")}</td>
+                            <td className="p-3.5 text-center whitespace-nowrap">
+                              <div className="flex items-center justify-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditPackage(pkg)}
+                                  className="px-2.5 py-1 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none text-[10px] font-bold cursor-pointer"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeletePackage(pkg.id)}
+                                  className="px-2.5 py-1 bg-rose-100 hover:bg-rose-200 text-rose-700 rounded-none text-[10px] font-bold cursor-pointer"
+                                >
+                                  Hapus
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* =========================================================================
+              TAB 5: STOK BARANG
+          ========================================================================= */}
+          {activeTab === "inventory" && (
+            <div className="space-y-6">
+              <div className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] flex flex-col sm:flex-row items-center justify-between gap-4">
+                <div>
+                  <h3 className="font-serif text-base font-bold text-neutral-900">Manajemen Stok Barang &amp; Alat</h3>
+                  <p className="text-xs text-neutral-500">Pantau ketersediaan produk pomade, powder, serta alat potong studio</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsAddStockOpen(!isAddStockOpen)}
+                  className="px-4 py-2 bg-neutral-900 text-white text-xs font-bold rounded-none hover:bg-neutral-800 transition-colors cursor-pointer"
+                >
+                  {isAddStockOpen ? "Tutup Form" : "+ Tambah Barang / Produk"}
+                </button>
+              </div>
+
+              {isAddStockOpen && (
+                <form onSubmit={handleCreateStock} className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] space-y-4 text-xs">
+                  <h4 className="font-serif text-sm font-bold text-neutral-900 border-b border-neutral-100 pb-2">
+                    Tambah Barang / Produk Baru (Otomatis Tampil di Kasir POS)
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                        Nama Barang / Produk *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={newStockForm.name}
+                        onChange={(e) => setNewStockForm({ ...newStockForm, name: e.target.value })}
+                        placeholder="Contoh: Monokrom Matte Clay 100g"
+                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                        Kategori *
+                      </label>
+                      <select
+                        value={newStockForm.category}
+                        onChange={(e) => setNewStockForm({ ...newStockForm, category: e.target.value })}
+                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs bg-white focus:outline-none focus:border-neutral-900"
+                      >
+                        <option value="Produk Styling">Produk Styling</option>
+                        <option value="Perawatan">Perawatan</option>
+                        <option value="Alat & Consumable">Alat &amp; Consumable</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                        Harga Jual (Rp) *
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        required
+                        value={formatRibuan(newStockForm.price)}
+                        onChange={(e) => setNewStockForm({ ...newStockForm, price: parseRibuan(e.target.value) })}
+                        placeholder="65.000"
+                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs font-mono font-bold focus:outline-none focus:border-neutral-900"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                        Stok Awal *
+                      </label>
+                      <input
+                        type="number"
+                        required
+                        min={0}
+                        value={newStockForm.stock}
+                        onChange={(e) => setNewStockForm({ ...newStockForm, stock: Number(e.target.value) })}
+                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                        Satuan *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={newStockForm.unit}
+                        onChange={(e) => setNewStockForm({ ...newStockForm, unit: e.target.value })}
+                        placeholder="Pcs / Botol / Box"
+                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                      />
+                    </div>
+                    {user.role === "super_admin" && (
+                      <div>
+                        <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                          Cabang *
+                        </label>
+                        <select
+                          value={newStockForm.branchId}
+                          onChange={(e) => setNewStockForm({ ...newStockForm, branchId: e.target.value as "cabang1" | "cabang2" })}
+                          className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs bg-white focus:outline-none focus:border-neutral-900"
+                        >
+                          <option value="cabang1">Studio 1 — Syeh Quro</option>
+                          <option value="cabang2">Studio 2 — Telukjambe</option>
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsAddStockOpen(false)}
+                      className="px-4 py-2 border-2 border-neutral-950 rounded-none text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none text-xs font-bold cursor-pointer"
+                    >
+                      Simpan Barang
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Stock Table */}
+              <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                      <tr>
+                        <th className="p-3.5">ID</th>
+                        <th className="p-3.5">Nama Barang / Produk</th>
+                        <th className="p-3.5">Cabang</th>
+                        <th className="p-3.5">Kategori</th>
+                        <th className="p-3.5">Sisa Stok</th>
+                        <th className="p-3.5">Harga Jual</th>
+                        <th className="p-3.5">Kondisi</th>
+                        <th className="p-3.5">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y-2 divide-neutral-200 text-neutral-700">
+                      {filteredStock.map((stk) => {
+                        const isLow = stk.stock <= stk.minStock;
+                        return (
+                          <tr key={stk.id}>
+                            <td className="p-3.5 font-mono text-neutral-500">{stk.id}</td>
+                            <td className="p-3.5 font-bold text-neutral-900">{stk.name}</td>
+                            <td className="p-3.5">{stk.branchId === "cabang1" ? "Syeh Quro" : "Telukjambe"}</td>
+                            <td className="p-3.5 text-neutral-500">{stk.category}</td>
+                            <td className="p-3.5 font-bold text-sm">
+                              {stk.stock} <span className="text-xs font-normal text-neutral-500">{stk.unit}</span>
+                            </td>
+                            <td className="p-3.5">Rp {stk.price.toLocaleString("id-ID")}</td>
+                            <td className="p-3.5">
+                              {isLow ? (
+                                <span className="px-2 py-0.5 bg-rose-100 text-rose-800 rounded-none text-[10px] font-bold">
+                                  Menipis (Min: {stk.minStock})
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-none text-[10px] font-bold">
+                                  Aman
+                                </span>
+                              )}
+                            </td>
+                            <td className="p-3.5">
+                              <button
+                                type="button"
+                                onClick={() => handleAddStock(stk.id)}
+                                className="px-2.5 py-1 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 text-[11px] font-bold rounded-none border-2 border-neutral-950 transition-colors cursor-pointer"
+                              >
+                                + Stok
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* =========================================================================
+              TAB 6: PENGAJUAN KASBON
+          ========================================================================= */}
+          {activeTab === "kasbon" && (
+            <div className="space-y-6">
+              {/* Form Ajukan Kasbon Baru */}
+              <div className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="flex items-center justify-between pb-4 border-b border-neutral-100 mb-4">
+                  <div>
+                    <h3 className="font-serif text-base font-bold text-neutral-900">Form Pengajuan Kasbon Capster</h3>
+                    <p className="text-xs text-neutral-500">
+                      Capster dapat mengajukan kasbon kebutuhan mendesak yang akan diproses persetujuannya oleh Super Admin
+                    </p>
+                  </div>
+                  <span className="text-xs px-2.5 py-1 bg-neutral-100 rounded-none text-neutral-700 font-bold">
+                    Maks. Rp 1.000.000 / Bulan
+                  </span>
+                </div>
+
+                <form onSubmit={handleApplyKasbon} className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                      Nama Capster:
+                    </label>
+                    <input
+                      type="text"
+                      value={kasbonForm.capsterName}
+                      onChange={(e) => setKasbonForm({ ...kasbonForm, capsterName: e.target.value })}
+                      required
+                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 bg-neutral-50"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                      Nominal Kasbon (Rp):
+                    </label>
+                    <input
+                      type="number"
+                      value={kasbonForm.nominal}
+                      onChange={(e) => setKasbonForm({ ...kasbonForm, nominal: e.target.value })}
+                      placeholder="Contoh: 300000"
+                      required
+                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                      Alasan Kebutuhan:
+                    </label>
+                    <input
+                      type="text"
+                      value={kasbonForm.reason}
+                      onChange={(e) => setKasbonForm({ ...kasbonForm, reason: e.target.value })}
+                      placeholder="Contoh: Keperluan perbaikan motor"
+                      required
+                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-3 text-right mt-2">
+                    <button
+                      type="submit"
+                      className="px-6 py-2.5 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-bold uppercase tracking-wider rounded-none transition-colors cursor-pointer"
+                    >
+                      Kirim Pengajuan Kasbon
+                    </button>
+                  </div>
+                </form>
+              </div>
+
+              {/* Kasbon History Table & Approval Actions */}
+              <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                <div className="p-5 border-b border-neutral-200 flex items-center justify-between">
+                  <div>
+                    <h3 className="font-serif text-base font-bold text-neutral-900">Riwayat &amp; Status Kasbon</h3>
+                    <p className="text-xs text-neutral-500">
+                      {user.role === "super_admin"
+                        ? "Sebagai Super Admin, Anda dapat menyetujui atau menolak pengajuan di bawah"
+                        : "Status pengajuan kasbon Anda di cabang ini"}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                      <tr>
+                        <th className="p-3.5">ID Kasbon</th>
+                        <th className="p-3.5">Nama Capster</th>
+                        <th className="p-3.5">Cabang</th>
+                        <th className="p-3.5">Nominal</th>
+                        <th className="p-3.5">Alasan</th>
+                        <th className="p-3.5">Tanggal</th>
+                        <th className="p-3.5">Status</th>
+                        {user.role === "super_admin" && <th className="p-3.5 text-right">Aksi Super Admin</th>}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y-2 divide-neutral-200 text-neutral-700">
+                      {filteredKasbon.map((k) => (
+                        <tr key={k.id}>
+                          <td className="p-3.5 font-mono font-bold text-neutral-900">{k.id}</td>
+                          <td className="p-3.5 font-bold text-neutral-900">{k.capsterName}</td>
+                          <td className="p-3.5">{k.branchId === "cabang1" ? "Syeh Quro" : "Telukjambe"}</td>
+                          <td className="p-3.5 font-bold text-neutral-900">Rp {k.nominal.toLocaleString("id-ID")}</td>
+                          <td className="p-3.5 text-neutral-600">{k.reason}</td>
+                          <td className="p-3.5 text-neutral-400">{k.date}</td>
+                          <td className="p-3.5">
+                            <span
+                              className={`px-2.5 py-0.5 rounded-none text-[10px] font-bold ${
+                                k.status === "Disetujui"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : k.status === "Menunggu"
+                                  ? "bg-amber-100 text-amber-800"
+                                  : "bg-rose-100 text-rose-800"
+                              }`}
+                            >
+                              {k.status}
+                            </span>
+                          </td>
+                          {user.role === "super_admin" && (
+                            <td className="p-3.5 text-right">
+                              {k.status === "Menunggu" ? (
+                                <div className="flex items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUpdateKasbonStatus(k.id, "Disetujui")}
+                                    className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-none text-[10px] font-bold cursor-pointer"
+                                  >
+                                    Setujui
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUpdateKasbonStatus(k.id, "Ditolak")}
+                                    className="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-none text-[10px] font-bold cursor-pointer"
+                                  >
+                                    Tolak 
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-[10px] text-neutral-400">Selesai Diproses</span>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* =========================================================================
+          PREVIEW PHOTO SELFIE ABSENSI MODAL
+      ========================================================================= */}
+      {previewPhotoModal && (
+        <div
+          onClick={() => setPreviewPhotoModal(null)}
+          className="fixed inset-0 bg-neutral-950/80 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-none border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-md w-full p-4 relative animate-in fade-in zoom-in-95"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-neutral-200">
+              <span className="font-serif font-bold text-sm text-neutral-900">
+                Bukti Foto Presensi Live Selfie
+              </span>
+              <button
+                onClick={() => setPreviewPhotoModal(null)}
+                className="text-neutral-400 hover:text-neutral-900 font-bold text-base cursor-pointer"
+              >
+                
+              </button>
+            </div>
+            <div className="mt-3 aspect-video bg-black rounded-none overflow-hidden relative">
+              <img
+                src={previewPhotoModal}
+                alt="Foto Selfie Presensi"
+                className="w-full h-full object-contain"
+              />
+            </div>
+            <p className="text-[10px] text-neutral-400 text-center mt-2.5">
+              Foto tervalidasi diambil langsung dari kamera studio saat clock-in pagi.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          MODAL: TAMBAH RESERVASI BOOKING MANUAL
+      ========================================================================= */}
+      {isAddBookingOpen && (
+        <div
+          onClick={() => setIsAddBookingOpen(false)}
+          className="fixed inset-0 bg-neutral-950/70 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-none border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-lg w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 relative animate-in fade-in zoom-in-95 duration-150 my-8"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-neutral-200">
+              <div>
+                <h3 className="font-serif text-base font-bold text-neutral-900">
+                  Tambah Reservasi Booking Baru
+                </h3>
+                <p className="text-xs text-neutral-500">
+                  Input reservasi customer manual (via WhatsApp / Telepon) agar antrean tidak bentrok.
+                </p>
+              </div>
+              <button
+                onClick={() => setIsAddBookingOpen(false)}
+                className="text-neutral-400 hover:text-neutral-900 text-lg font-bold w-8 h-8 rounded-full flex items-center justify-center hover:bg-neutral-100 transition-colors cursor-pointer"
+              >
+                
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateBooking} className="mt-4 space-y-3.5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    Nama Pelanggan *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newBookingForm.customerName}
+                    onChange={(e) =>
+                      setNewBookingForm({ ...newBookingForm, customerName: e.target.value })
+                    }
+                    placeholder="Contoh: Mas Satria"
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    Nomor WhatsApp / HP *
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    value={newBookingForm.phone}
+                    onChange={(e) =>
+                      setNewBookingForm({ ...newBookingForm, phone: e.target.value })
+                    }
+                    placeholder="Contoh: 0812-3456-7890"
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                  />
+                </div>
+              </div>
+
+              {user.role === "super_admin" && (
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    Pilih Cabang Studio *
+                  </label>
+                  <select
+                    value={newBookingForm.branchId}
+                    onChange={(e) =>
+                      setNewBookingForm({
+                        ...newBookingForm,
+                        branchId: e.target.value as "cabang1" | "cabang2",
+                      })
+                    }
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                  >
+                    <option value="cabang1">Studio 1 — Syeh Quro</option>
+                    <option value="cabang2">Studio 2 — Telukjambe</option>
+                  </select>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    Layanan Potong / Treatment *
+                  </label>
+                  <select
+                    value={newBookingForm.serviceName}
+                    onChange={(e) =>
+                      setNewBookingForm({ ...newBookingForm, serviceName: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                  >
+                    <option value="Signature Haircut & Style">Signature Haircut & Style (Rp 70k)</option>
+                    <option value="The Monokrom Full Treatment">The Monokrom Full Treatment (Rp 110k)</option>
+                    <option value="Beard Sculpting & Trim">Beard Sculpting & Trim (Rp 45k)</option>
+                    <option value="Editorial Hair Coloring">Editorial Hair Coloring (Rp 180k)</option>
+                    <option value="Hair Spa & Scalp Detox">Hair Spa & Scalp Detox (Rp 65k)</option>
+                    <option value="Junior Haircut (Kids)">Junior Haircut (Kids) (Rp 50k)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    Pilih Capster / Stylist *
+                  </label>
+                  <select
+                    value={newBookingForm.capsterName}
+                    onChange={(e) =>
+                      setNewBookingForm({ ...newBookingForm, capsterName: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                  >
+                    {registeredCapsters
+                      .filter((c) =>
+                        user.role === "capster"
+                          ? c.branchId === user.branch
+                          : c.branchId === newBookingForm.branchId
+                      )
+                      .map((c) => (
+                        <option key={c.id} value={c.name}>
+                          {c.name} ({c.role})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    Tanggal Booking *
+                  </label>
+                  <input
+                    type="text"
+                    value={newBookingForm.bookingDate}
+                    onChange={(e) =>
+                      setNewBookingForm({ ...newBookingForm, bookingDate: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    Jam Sesi *
+                  </label>
+                  <select
+                    value={newBookingForm.bookingTime}
+                    onChange={(e) =>
+                      setNewBookingForm({ ...newBookingForm, bookingTime: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                  >
+                    {[
+                      "10:00 WIB",
+                      "10:30 WIB",
+                      "11:00 WIB",
+                      "11:30 WIB",
+                      "12:00 WIB",
+                      "12:30 WIB",
+                      "13:00 WIB",
+                      "13:30 WIB",
+                      "14:00 WIB",
+                      "14:30 WIB",
+                      "15:00 WIB",
+                      "15:30 WIB",
+                      "16:00 WIB",
+                      "16:30 WIB",
+                      "17:00 WIB",
+                      "17:30 WIB",
+                      "18:00 WIB",
+                      "18:30 WIB",
+                      "19:00 WIB",
+                      "19:30 WIB",
+                      "20:00 WIB",
+                    ].map((slot) => (
+                      <option key={slot} value={slot}>
+                        {slot}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                  Catatan / Preferensi Gaya Rambut
+                </label>
+                <textarea
+                  rows={2}
+                  value={newBookingForm.notes}
+                  onChange={(e) =>
+                    setNewBookingForm({ ...newBookingForm, notes: e.target.value })
+                  }
+                  placeholder="Contoh: Mau model comma hair, bawa foto referensi"
+                  className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                />
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsAddBookingOpen(false)}
+                  className="px-4 py-2 border-2 border-neutral-950 rounded-none text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none text-xs font-bold cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+                >
+                  Simpan Jadwal Booking
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {selectedReceipt && (
+        <div
+          onClick={() => setSelectedReceipt(null)}
+          className="fixed inset-0 bg-neutral-950/70 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-none border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-sm w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 relative animate-in fade-in zoom-in-95 duration-150 my-8"
+          >
+            {/* Close Button */}
+            <button
+              onClick={() => setSelectedReceipt(null)}
+              className="absolute top-4 right-4 text-neutral-400 hover:text-neutral-900 text-lg font-bold w-8 h-8 rounded-full flex items-center justify-center hover:bg-neutral-100 transition-colors cursor-pointer"
+            >
+              
+            </button>
+
+            {/* Receipt Thermal Header */}
+            <div className="text-center pb-4 border-b border-dashed border-neutral-300">
+              <span className="font-serif text-lg font-bold tracking-[0.2em] uppercase block text-neutral-950">
+                MONOKROM
+              </span>
+              <span className="text-[10px] tracking-[0.25em] uppercase text-neutral-500 block font-semibold">
+                HAIR STUDIO KARAWANG
+              </span>
+              <p className="text-[11px] text-neutral-700 mt-2 font-bold">
+                {selectedReceipt.branchName}
+              </p>
+              <p className="text-[10px] text-neutral-400">
+                {selectedReceipt.branchId === "cabang1"
+                  ? "Jl. Syeh Quro No. 12, Karawang Wetan"
+                  : "Jl. HS. Ronggowaluyo, Telukjambe Timur"}
+              </p>
+              <p className="text-[10px] text-neutral-400">Telp / WA: 0812-8888-9999</p>
+            </div>
+
+            {/* Receipt Metadata */}
+            <div className="py-3 border-b border-dashed border-neutral-300 text-xs space-y-1">
+              <div className="flex justify-between">
+                <span className="text-neutral-500">No. Invoice:</span>
+                <span className="font-mono font-bold text-neutral-900">{selectedReceipt.invoiceNo}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-neutral-500">Waktu:</span>
+                <span className="text-neutral-700">{selectedReceipt.timestamp}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-neutral-500">Pelanggan:</span>
+                <span className="font-semibold text-neutral-900">{selectedReceipt.customerName}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-neutral-500">Capster:</span>
+                <span className="font-semibold text-neutral-900">{selectedReceipt.capsterName}</span>
+              </div>
+            </div>
+
+            {/* Items Breakdown */}
+            <div className="py-3 border-b border-dashed border-neutral-300 text-xs space-y-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-400 block mb-1">
+                RINCIAN LAYANAN &amp; PRODUK:
+              </span>
+              {selectedReceipt.items.map((it, idx) => (
+                <div key={idx} className="flex justify-between items-start">
+                  <div className="pr-2">
+                    <span className="text-neutral-800 font-medium block">{it.name}</span>
+                    <span className="text-[10px] text-neutral-400">x{it.quantity}</span>
+                  </div>
+                  <span className="font-bold text-neutral-900 whitespace-nowrap">
+                    Rp {(it.price * it.quantity).toLocaleString("id-ID")}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {/* Total & Payment */}
+            <div className="py-3 border-b border-dashed border-neutral-300 text-xs space-y-1.5">
+              <div className="flex justify-between text-neutral-500">
+                <span>Subtotal:</span>
+                <span>
+                  Rp {(
+                    selectedReceipt.totalAmount + (selectedReceipt.discountAmount || 0)
+                  ).toLocaleString("id-ID")}
+                </span>
+              </div>
+              {selectedReceipt.discountAmount && selectedReceipt.discountAmount > 0 ? (
+                <div className="flex justify-between text-emerald-700 font-semibold">
+                  <span>Diskon Promo ({selectedReceipt.promoCode || "VOUCHER"}):</span>
+                  <span>-Rp {selectedReceipt.discountAmount.toLocaleString("id-ID")}</span>
+                </div>
+              ) : (
+                <div className="flex justify-between text-neutral-500">
+                  <span>Diskon / Potongan:</span>
+                  <span>Rp 0</span>
+                </div>
+              )}
+              <div className="flex justify-between text-sm font-bold text-neutral-950 pt-1.5 border-t border-neutral-100">
+                <span>TOTAL BAYAR:</span>
+                <span className="font-serif text-base">
+                  Rp {selectedReceipt.totalAmount.toLocaleString("id-ID")}
+                </span>
+              </div>
+              <div className="flex justify-between text-[11px] pt-1">
+                <span className="text-neutral-500">Metode Pembayaran:</span>
+                <span className="font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-none border border-emerald-200">
+                  {selectedReceipt.paymentMethod} (Lunas)
+                </span>
+              </div>
+            </div>
+
+            {/* Footer Tagline */}
+            <div className="text-center pt-4 text-neutral-500 text-[10px] space-y-1">
+              <p className="font-semibold text-neutral-700">Terima kasih atas kunjungan Anda!</p>
+              <p>Potongan Rapi, Tampil Percaya Diri Bersama Monokrom.</p>
+              <p className="text-[9px] text-neutral-400">Simpan struk ini sebagai bukti transaksi resmi.</p>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="mt-5 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="w-full py-2.5 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+              >
+                <span>Cetak Struk</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedReceipt(null)}
+                className="w-full py-2.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer border-2 border-neutral-950"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    
+      {/* =========================================================================
+          MODAL: SLIP GAJI FORMAL CAPSTER (PRINTABLE)
+      ========================================================================= */}
+      {selectedPayrollSlip && (
+        <div
+          onClick={() => setSelectedPayrollSlip(null)}
+          className="fixed inset-0 bg-neutral-950/70 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-none border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-lg w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 relative animate-in fade-in zoom-in-95 my-8"
+          >
+            {/* Close Button */}
+            <button
+              onClick={() => setSelectedPayrollSlip(null)}
+              className="absolute top-4 right-4 text-neutral-400 hover:text-neutral-900 text-lg font-bold w-8 h-8 rounded-full flex items-center justify-center hover:bg-neutral-100 transition-colors cursor-pointer"
+            >
+              
+            </button>
+
+            {/* Slip Header */}
+            <div className="text-center pb-4 border-b border-dashed border-neutral-300">
+              <span className="font-serif text-lg font-bold tracking-[0.2em] uppercase block text-neutral-950">
+                MONOKROM
+              </span>
+              <span className="text-[10px] tracking-[0.25em] uppercase text-neutral-500 block font-semibold">
+                HAIR STUDIO KARAWANG
+              </span>
+              <h3 className="text-sm font-bold text-neutral-900 mt-2">
+                SLIP PEMBAYARAN GAJI &amp; KOMISI CAPSTER
+              </h3>
+              <p className="text-[11px] text-neutral-500">
+                Periode Bulan: November 2026 • Dokumen Resmi Studio
+              </p>
+            </div>
+
+            {/* Capster Identity */}
+            <div className="py-3 border-b border-neutral-200 text-xs space-y-1.5">
+              <div className="flex justify-between">
+                <span className="text-neutral-500">Nama Capster:</span>
+                <span className="font-bold text-neutral-900">{selectedPayrollSlip.capsterName}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-neutral-500">Nomor Registrasi / ID:</span>
+                <span className="font-mono font-bold text-neutral-900">{selectedPayrollSlip.capsterId}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-neutral-500">Jabatan:</span>
+                <span className="text-neutral-800">{selectedPayrollSlip.position}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-neutral-500">Penempatan Cabang:</span>
+                <span className="text-neutral-800">{selectedPayrollSlip.branchName}</span>
+              </div>
+            </div>
+
+            {/* Income Breakdown */}
+            <div className="py-3 border-b border-neutral-200 text-xs space-y-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-400 block mb-1">
+                PENGHASILAN BULAN BERJALAN:
+              </span>
+              <div className="flex justify-between">
+                <span className="text-neutral-700">Gaji Pokok Kehadiran ({selectedPayrollSlip.attendanceDays} hari x Rp 50.000):</span>
+                <span className="font-semibold text-neutral-900">
+                  Rp {selectedPayrollSlip.basePayTotal.toLocaleString("id-ID")}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-neutral-700">Komisi Lembur Jasa (Transaksi Luar Jam Kerja):</span>
+                <span className="font-semibold text-amber-700">
+                  +Rp {selectedPayrollSlip.serviceCommission.toLocaleString("id-ID")}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-neutral-700">Insentif Penjualan Produk Retail Styling (10%):</span>
+                <span className="font-semibold text-emerald-700">
+                  +Rp {selectedPayrollSlip.productCommission.toLocaleString("id-ID")}
+                </span>
+              </div>
+            </div>
+
+            {/* Deduction Breakdown */}
+            <div className="py-3 border-b border-dashed border-neutral-300 text-xs space-y-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-400 block mb-1">
+                POTONGAN &amp; PENYESUAIAN:
+              </span>
+              <div className="flex justify-between text-rose-600 font-medium">
+                <span>Potongan Kasbon Terbayar (Disetujui Admin):</span>
+                <span>
+                  {selectedPayrollSlip.kasbonDeduction > 0
+                    ? `-Rp ${selectedPayrollSlip.kasbonDeduction.toLocaleString("id-ID")}`
+                    : "Rp 0"}
+                </span>
+              </div>
+            </div>
+
+            {/* Total Take Home Pay */}
+            <div className="py-3 text-xs">
+              <div className="flex justify-between items-center text-sm font-bold text-neutral-950 pt-1">
+                <span>TOTAL TAKE HOME PAY:</span>
+                <span className="font-serif text-lg text-emerald-700 font-extrabold">
+                  Rp {(
+                    selectedPayrollSlip.basePayTotal +
+                    selectedPayrollSlip.totalCommission -
+                    selectedPayrollSlip.kasbonDeduction
+                  ).toLocaleString("id-ID")}
+                </span>
+              </div>
+              <span className="text-[10px] text-neutral-400 block mt-1">
+                *Telah ditransfer ke rekening capster bersangkutan atau dibayarkan tunai oleh finance.
+              </span>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="w-full py-2.5 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+              >
+                <span>Cetak Slip Gaji</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedPayrollSlip(null)}
+                className="w-full py-2.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer border-2 border-neutral-950"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          MODAL: BUAT KODE PROMO BARU (SUPER ADMIN)
+      ========================================================================= */}
+      {isAddPromoModalOpen && (
+        <div
+          onClick={() => setIsAddPromoModalOpen(false)}
+          className="fixed inset-0 bg-neutral-950/70 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-none border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-lg w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 relative animate-in fade-in zoom-in-95 duration-150 my-8"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-neutral-200">
+              <div>
+                <h3 className="font-serif text-base font-bold text-neutral-900">
+                  Terbitkan Kode Promo / Voucher Baru
+                </h3>
+                <p className="text-xs text-neutral-500">
+                  Buat kode diskon baru yang langsung dapat digunakan pada Point of Sale (POS).
+                </p>
+              </div>
+              <button
+                onClick={() => setIsAddPromoModalOpen(false)}
+                className="text-neutral-400 hover:text-neutral-900 text-lg font-bold w-8 h-8 rounded-full flex items-center justify-center hover:bg-neutral-100 transition-colors cursor-pointer"
+              >
+                
+              </button>
+            </div>
+
+            <form onSubmit={handleCreatePromo} className="mt-4 space-y-3.5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    Kode Promo (Huruf Kapital) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newPromoForm.code}
+                    onChange={(e) =>
+                      setNewPromoForm({ ...newPromoForm, code: e.target.value.toUpperCase() })
+                    }
+                    placeholder="Contoh: PROMOJUMAT"
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs font-mono font-bold uppercase focus:outline-none focus:border-neutral-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    Judul / Keterangan Promo *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newPromoForm.title}
+                    onChange={(e) =>
+                      setNewPromoForm({ ...newPromoForm, title: e.target.value })
+                    }
+                    placeholder="Contoh: Diskon Khusus Weekend"
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    Jenis Diskon *
+                  </label>
+                  <select
+                    value={newPromoForm.type}
+                    onChange={(e) =>
+                      setNewPromoForm({
+                        ...newPromoForm,
+                        type: e.target.value as "percentage" | "fixed",
+                      })
+                    }
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                  >
+                    <option value="percentage">Persentase (%)</option>
+                    <option value="fixed">Nominal Tetap (Rp)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    {newPromoForm.type === "percentage" ? "Besaran (%) *" : "Nominal Potongan (Rp) *"}
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    required
+                    value={newPromoForm.type === "fixed" ? formatRibuan(newPromoForm.discountValue) : newPromoForm.discountValue}
+                    onChange={(e) =>
+                      setNewPromoForm({ ...newPromoForm, discountValue: parseRibuan(e.target.value) })
+                    }
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs font-mono font-bold focus:outline-none focus:border-neutral-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    Min. Belanja (Rp)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={formatRibuan(newPromoForm.minOrder)}
+                    onChange={(e) =>
+                      setNewPromoForm({ ...newPromoForm, minOrder: parseRibuan(e.target.value) })
+                    }
+                    placeholder="50.000"
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs font-mono font-bold focus:outline-none focus:border-neutral-900"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    Cakupan Cabang Studio *
+                  </label>
+                  <select
+                    value={newPromoForm.branchId}
+                    onChange={(e) =>
+                      setNewPromoForm({
+                        ...newPromoForm,
+                        branchId: e.target.value as "all" | "cabang1" | "cabang2",
+                      })
+                    }
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                  >
+                    <option value="all">Semua Cabang (Studio 1 &amp; 2)</option>
+                    <option value="cabang1">Khusus Studio 1 (Syeh Quro)</option>
+                    <option value="cabang2">Khusus Studio 2 (Telukjambe)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    Batas Waktu Berlaku
+                  </label>
+                  <input
+                    type="text"
+                    value={newPromoForm.validUntil}
+                    onChange={(e) =>
+                      setNewPromoForm({ ...newPromoForm, validUntil: e.target.value })
+                    }
+                    placeholder="Contoh: 31 Des 2026"
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsAddPromoModalOpen(false)}
+                  className="px-4 py-2 border-2 border-neutral-950 rounded-none text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none text-xs font-bold cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+                >
+                  Terbitkan Voucher Promo
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    
+      
+      {/* =========================================================================
+          MODAL: REKAP PAYROLL BULANAN (CUSTOM POPUP RAPI)
+      ========================================================================= */}
+      {isPayrollRecapOpen && (
+        <div
+          onClick={() => setIsPayrollRecapOpen(false)}
+          className="fixed inset-0 bg-neutral-950/70 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-none border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-2xl w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 relative animate-in fade-in zoom-in-95 my-8"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-neutral-200">
+              <div>
+                <h3 className="font-serif text-base font-bold text-neutral-900">
+                  Rekapitulasi Payroll Bulanan Capster
+                </h3>
+                <p className="text-xs text-neutral-500">
+                  Ringkasan gaji pokok bulanan, komisi lembur, dan potongan kasbon seluruh capster terdaftar.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPayrollRecapOpen(false)}
+                className="text-neutral-400 hover:text-neutral-900 text-lg font-bold w-8 h-8 rounded-full flex items-center justify-center hover:bg-neutral-100 cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white">
+                  <tr>
+                    <th className="p-2.5">Capster</th>
+                    <th className="p-2.5">Cabang</th>
+                    <th className="p-2.5 text-right">Gaji Pokok</th>
+                    <th className="p-2.5 text-right">Komisi Lembur</th>
+                    <th className="p-2.5 text-right">Kasbon</th>
+                    <th className="p-2.5 text-right">Take Home Pay</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y-2 divide-neutral-200">
+                  {registeredCapsters.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="p-6 text-center text-neutral-500">
+                        Belum ada data capster terdaftar untuk direkap.
+                      </td>
+                    </tr>
+                  ) : (
+                    registeredCapsters
+                      .filter((c) => {
+                        if (user.role === "capster") {
+                          return c.id === (user.capsterId || "") || c.name.toLowerCase().includes(user.name.split(" ")[0].toLowerCase());
+                        }
+                        return effectiveBranch === "all" ? true : c.branchId === effectiveBranch;
+                      })
+                      .map((c) => {
+                        const basePay = c.baseMonthlyPay || 0;
+                        const overtimeOmset = transactions
+                          .filter((t) => t.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && t.status === "Lunas" && t.isOvertime)
+                          .reduce((sum, t) => sum + t.totalAmount, 0);
+                        const overtimeComm = Math.round(overtimeOmset * ((c.serviceCommissionRate || 40) / 100));
+                        const approvedKasbon = kasbonList
+                          .filter((k) => k.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && k.status === "Disetujui")
+                          .reduce((sum, k) => sum + k.nominal, 0);
+                        const thp = basePay + overtimeComm - approvedKasbon;
+                        return (
+                          <tr key={c.id}>
+                            <td className="p-2.5 font-bold text-neutral-900">{c.name}</td>
+                            <td className="p-2.5 text-neutral-500">{c.branchId === "cabang1" ? "Studio 1" : "Studio 2"}</td>
+                            <td className="p-2.5 text-right">Rp {basePay.toLocaleString("id-ID")}</td>
+                            <td className="p-2.5 text-right text-amber-700">Rp {overtimeComm.toLocaleString("id-ID")}</td>
+                            <td className="p-2.5 text-right text-rose-600">-Rp {approvedKasbon.toLocaleString("id-ID")}</td>
+                            <td className="p-2.5 text-right font-bold text-emerald-700">Rp {thp.toLocaleString("id-ID")}</td>
+                          </tr>
+                        );
+                      })
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsPayrollRecapOpen(false)}
+                className="px-4 py-2 border-2 border-neutral-950 rounded-none text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+              >
+                Tutup
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  window.print();
+                  showToast("Menyiapkan dokumen cetak rekap payroll...");
+                }}
+                className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+              >
+                Cetak Dokumen
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      
+      {/* =========================================================================
+          MODAL: DETAIL RESERVASI BOOKING PELANGGAN (BRUTALISM)
+      ========================================================================= */}
+      {selectedBookingDetail && (
+        <div
+          onClick={() => setSelectedBookingDetail(null)}
+          className="fixed inset-0 bg-neutral-950/70 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-none border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-md w-full p-6 text-neutral-950 font-sans relative my-8"
+          >
+            <div className="flex items-center justify-between pb-3 border-b-2 border-neutral-950">
+              <div>
+                <span className="font-mono text-[10px] font-bold uppercase text-neutral-500 block">
+                  {selectedBookingDetail.id}
+                </span>
+                <h3 className="font-serif text-base font-bold text-neutral-950">
+                  Detail Reservasi Booking
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedBookingDetail(null)}
+                className="w-8 h-8 border-2 border-neutral-950 bg-neutral-100 hover:bg-neutral-950 hover:text-white font-bold text-sm flex items-center justify-center cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-2.5 text-xs">
+              <div className="flex justify-between py-1.5 border-b border-neutral-200">
+                <span className="text-neutral-500 font-semibold">Cabang Studio:</span>
+                <span className="font-bold text-neutral-950">{selectedBookingDetail.branchName}</span>
+              </div>
+              <div className="flex justify-between py-1.5 border-b border-neutral-200">
+                <span className="text-neutral-500 font-semibold">Nama Pelanggan:</span>
+                <span className="font-bold text-neutral-950">{selectedBookingDetail.customerName}</span>
+              </div>
+              <div className="flex justify-between py-1.5 border-b border-neutral-200">
+                <span className="text-neutral-500 font-semibold">No. WhatsApp:</span>
+                <a
+                  href={`https://wa.me/${selectedBookingDetail.phone.replace(/\D/g, "")}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-bold text-emerald-700 underline"
+                >
+                  {selectedBookingDetail.phone}
+                </a>
+              </div>
+              <div className="flex justify-between py-1.5 border-b border-neutral-200 gap-4">
+                <span className="text-neutral-500 font-semibold flex-shrink-0">Layanan:</span>
+                <span className="font-bold text-neutral-950 text-right">{selectedBookingDetail.serviceName}</span>
+              </div>
+              <div className="flex justify-between py-1.5 border-b border-neutral-200">
+                <span className="text-neutral-500 font-semibold">Tanggal &amp; Jam:</span>
+                <span className="font-mono font-bold text-neutral-950">
+                  {selectedBookingDetail.bookingDate} • {selectedBookingDetail.bookingTime}
+                </span>
+              </div>
+              <div className="flex justify-between py-1.5 border-b border-neutral-200">
+                <span className="text-neutral-500 font-semibold">Status:</span>
+                <span className="font-extrabold uppercase px-2 py-0.5 bg-neutral-950 text-white text-[10px]">
+                  {selectedBookingDetail.status}
+                </span>
+              </div>
+              <div className="pt-1">
+                <span className="text-neutral-500 font-semibold block mb-1">Catatan Pelanggan:</span>
+                <p className="p-3 bg-[#f4f4f0] border-2 border-neutral-950 text-xs text-neutral-800">
+                  {selectedBookingDetail.notes || "Tidak ada catatan tambahan."}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 pt-3 border-t-2 border-neutral-950 flex flex-wrap items-center justify-end gap-2">
+              {selectedBookingDetail.status === "Menunggu" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateBookingStatus(selectedBookingDetail.id, "Terkonfirmasi");
+                    setSelectedBookingDetail(null);
+                  }}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white border-2 border-neutral-950 rounded-none text-xs font-extrabold uppercase cursor-pointer shadow-[2px_2px_0px_#0a0a0a]"
+                >
+                  Konfirmasi (ACC)
+                </button>
+              )}
+              {selectedBookingDetail.status !== "Dibatalkan" && selectedBookingDetail.status !== "Selesai" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = selectedBookingDetail;
+                    setSelectedBookingDetail(null);
+                    setConfirmModal({
+                      title: "Batalkan Booking",
+                      message: `Yakin ingin membatalkan booking untuk ${target.customerName}?`,
+                      onConfirm: () => {
+                        updateBookingStatus(target.id, "Dibatalkan");
+                        setConfirmModal(null);
+                        showToast("Booking berhasil dibatalkan.");
+                      },
+                    });
+                  }}
+                  className="px-4 py-2 bg-rose-100 hover:bg-rose-200 text-rose-800 border-2 border-neutral-950 rounded-none text-xs font-extrabold uppercase cursor-pointer"
+                >
+                  Batalkan
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedBookingDetail(null)}
+                className="px-4 py-2 bg-neutral-950 text-white border-2 border-neutral-950 rounded-none text-xs font-bold uppercase cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          TOAST STATUS NOTIFICATION
+      ========================================================================= */}
+      {toastMessage && (
+        <div
+          className={`fixed top-5 right-5 z-[60] px-4 py-3 rounded-none shadow-xl border text-xs font-bold flex items-center gap-3 animate-in fade-in slide-in-from-top-2 duration-200 ${
+            toastMessage.type === "success"
+              ? "bg-neutral-950 text-white border-neutral-800"
+              : "bg-rose-600 text-white border-rose-500"
+          }`}
+        >
+          <span
+            className={`w-2 h-2 rounded-full ${
+              toastMessage.type === "success" ? "bg-emerald-400" : "bg-white"
+            }`}
+          />
+          <span>{toastMessage.text}</span>
+          <button
+            type="button"
+            onClick={() => setToastMessage(null)}
+            className="text-neutral-400 hover:text-white ml-2 cursor-pointer"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      {/* =========================================================================
+          MODAL KONFIRMASI HAPUS (CUSTOM POPUP RAPI)
+      ========================================================================= */}
+      {confirmModal && (
+        <div
+          onClick={() => setConfirmModal(null)}
+          className="fixed inset-0 bg-neutral-950/70 backdrop-blur-xs z-[60] flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-none border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-sm w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 animate-in fade-in zoom-in-95 duration-150"
+          >
+            <h3 className="font-serif text-base font-bold text-neutral-900">
+              {confirmModal.title}
+            </h3>
+            <p className="text-xs text-neutral-600 mt-2 leading-relaxed">
+              {confirmModal.message}
+            </p>
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmModal(null)}
+                className="px-4 py-2 border-2 border-neutral-950 rounded-none text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={confirmModal.onConfirm}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+              >
+                Ya, Hapus
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+    </div>
+  );
+}

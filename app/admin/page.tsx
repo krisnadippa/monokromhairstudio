@@ -1146,7 +1146,7 @@ export default function AdminDashboardPage() {
     setCapsterPageMode("form");
   };
 
-  const handleSaveCapster = (e: React.FormEvent) => {
+  const handleSaveCapster = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCapsterForm.name.trim()) {
       showToast("Harap isi nama lengkap capster!", "error");
@@ -1225,11 +1225,21 @@ export default function AdminDashboardPage() {
     const updatedList = [...registeredCapsters, newCapster];
     setRegisteredCapsters(updatedList);
     localStorage.setItem("monokrom_registered_capsters", JSON.stringify(updatedList));
-    fetch("/api/capsters", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(newCapster),
-    }).catch(() => {});
+    try {
+      const res = await fetch("/api/capsters", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(newCapster),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        showToast(errData.error || "Gagal menyimpan capster ke database.", "error");
+        return;
+      }
+    } catch {
+      showToast("Koneksi gagal saat menyimpan capster.", "error");
+      return;
+    }
 
     setCreatedCapsterCredential(newCapster);
     setCapsterPageMode("list");

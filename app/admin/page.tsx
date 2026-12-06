@@ -62,7 +62,9 @@ export interface RegisteredCapster {
   phone?: string;
   baseMonthlyPay?: number;
   serviceCommissionRate?: number;
+  serviceCommissionType?: "percent" | "fixed";
   productCommissionRate?: number;
+  productCommissionType?: "percent" | "fixed";
   treatmentCommissions?: { serviceName: string; type: "percent" | "fixed"; value: number }[];
 }
 
@@ -307,11 +309,14 @@ export default function AdminDashboardPage() {
     attendanceStartTime: string;
     attendanceEndTime: string;
     loyaltyTargetCuts: number;
+    maxKasbonAmount: number;
   }>({
     attendanceStartTime: "10:00",
     attendanceEndTime: "21:00",
     loyaltyTargetCuts: 6,
+    maxKasbonAmount: 500000,
   });
+  const [lastSavedStudioSettings, setLastSavedStudioSettings] = useState(studioSettings);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
 
   const handleSaveStudioSettings = async (e: React.FormEvent) => {
@@ -328,8 +333,31 @@ export default function AdminDashboardPage() {
         showToast(data.error || "Gagal menyimpan pengaturan.", "error");
         return;
       }
-      if (data.settings) setStudioSettings(data.settings);
-      showToast("Jadwal absen awal & akhir berhasil disimpan ke database!");
+      const changedParts: string[] = [];
+      if (
+        studioSettings.attendanceStartTime !== lastSavedStudioSettings.attendanceStartTime ||
+        studioSettings.attendanceEndTime !== lastSavedStudioSettings.attendanceEndTime
+      ) {
+        changedParts.push("Jadwal Absen");
+      }
+      if (studioSettings.loyaltyTargetCuts !== lastSavedStudioSettings.loyaltyTargetCuts) {
+        changedParts.push("Target Loyalty");
+      }
+      if (studioSettings.maxKasbonAmount !== lastSavedStudioSettings.maxKasbonAmount) {
+        changedParts.push("Maksimal Kasbon");
+      }
+
+      const nextSaved = data.settings || studioSettings;
+      setStudioSettings(nextSaved);
+      setLastSavedStudioSettings(nextSaved);
+
+      if (changedParts.length === 1) {
+        showToast(`${changedParts[0]} berhasil disimpan ke database!`);
+      } else if (changedParts.length > 1) {
+        showToast(`Pengaturan (${changedParts.join(", ")}) berhasil disimpan ke database!`);
+      } else {
+        showToast("Pengaturan General berhasil disimpan ke database!");
+      }
       refreshWorkspaceFromDb();
     } catch {
       showToast("Koneksi gagal saat menyimpan pengaturan.", "error");
@@ -730,30 +758,58 @@ export default function AdminDashboardPage() {
     reason: "",
   });
 
-  const handleApplyKasbon = (e: React.FormEvent) => {
+  const handleApplyKasbon = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!kasbonForm.nominal || !kasbonForm.reason) {
+    const nominalVal = parseInt(kasbonForm.nominal.replace(/\D/g, "") || "0");
+    if (!nominalVal || !kasbonForm.reason.trim()) {
       showToast("Lengkapi nominal dan alasan kasbon!", "error");
       return;
     }
+    const targetName = user.role === "capster" ? user.name : kasbonForm.capsterName;
+    const activeTotal = kasbonList
+      .filter(
+        (k) =>
+          k.capsterName.toLowerCase() === targetName.toLowerCase() &&
+          (k.status === "Menunggu" || k.status === "Disetujui")
+      )
+      .reduce((sum, k) => sum + k.nominal, 0);
+    const maxLimit = studioSettings.maxKasbonAmount || 0;
+    if (maxLimit > 0 && activeTotal + nominalVal > maxLimit) {
+      const remaining = Math.max(0, maxLimit - activeTotal);
+      showToast(
+        `Pengajuan ditolak! Batas maksimal kasbon Rp ${maxLimit.toLocaleString("id-ID")} (Sisa limit: Rp ${remaining.toLocaleString("id-ID")}).`,
+        "error"
+      );
+      return;
+    }
+
     const branchToApply = selectedBranch === "all" ? "cabang1" : selectedBranch;
     const newKasbon: KasbonItem = {
-      id: `KB-00${kasbonList.length + 1}`,
-      capsterName: kasbonForm.capsterName,
+      id: `KB-${Date.now().toString().slice(-4)}`,
+      capsterName: targetName,
       branchId: branchToApply as "cabang1" | "cabang2",
-      nominal: parseInt(kasbonForm.nominal.replace(/\D/g, "") || "0"),
-      reason: kasbonForm.reason,
+      nominal: nominalVal,
+      reason: kasbonForm.reason.trim(),
       date: "Hari Ini",
       status: "Menunggu",
     };
-    setKasbonList([newKasbon, ...kasbonList]);
-    fetch("/api/kasbon", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(newKasbon),
-    }).catch(() => {});
-    setKasbonForm({ ...kasbonForm, nominal: "", reason: "" });
-    showToast("Pengajuan kasbon berhasil dikirim! Menunggu konfirmasi Super Admin.");
+    try {
+      const res = await fetch("/api/kasbon", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(newKasbon),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || "Gagal mengajukan kasbon.", "error");
+        return;
+      }
+      setKasbonList([newKasbon, ...kasbonList]);
+      setKasbonForm({ ...kasbonForm, nominal: "", reason: "" });
+      showToast("Pengajuan kasbon berhasil dikirim! Menunggu konfirmasi Super Admin.");
+    } catch {
+      showToast("Koneksi gagal saat mengajukan kasbon.", "error");
+    }
   };
 
   const handleUpdateKasbonStatus = (id: string, status: "Disetujui" | "Ditolak") => {
@@ -1160,7 +1216,9 @@ export default function AdminDashboardPage() {
     phone: "",
     baseMonthlyPay: 1300000,
     serviceCommissionRate: 40,
+    serviceCommissionType: "percent" as "percent" | "fixed",
     productCommissionRate: 10,
+    productCommissionType: "percent" as "percent" | "fixed",
     treatmentCommissions: [] as { serviceName: string; type: "percent" | "fixed"; value: number }[],
   });
   const [createdCapsterCredential, setCreatedCapsterCredential] = useState<RegisteredCapster | null>(null);
@@ -1206,7 +1264,9 @@ export default function AdminDashboardPage() {
       phone: "",
       baseMonthlyPay: 1300000,
       serviceCommissionRate: 40,
+      serviceCommissionType: "percent",
       productCommissionRate: 10,
+      productCommissionType: "percent",
       treatmentCommissions: [],
     });
     setCapsterPageMode("form");
@@ -1223,7 +1283,9 @@ export default function AdminDashboardPage() {
       phone: c.phone || "",
       baseMonthlyPay: c.baseMonthlyPay || 1300000,
       serviceCommissionRate: c.serviceCommissionRate || 40,
+      serviceCommissionType: c.serviceCommissionType === "fixed" ? "fixed" : "percent",
       productCommissionRate: c.productCommissionRate || 10,
+      productCommissionType: c.productCommissionType === "fixed" ? "fixed" : "percent",
       treatmentCommissions: Array.isArray(c.treatmentCommissions) ? c.treatmentCommissions : [],
     });
     setCapsterPageMode("form");
@@ -1256,7 +1318,9 @@ export default function AdminDashboardPage() {
               phone: newCapsterForm.phone.trim(),
               baseMonthlyPay: Number(newCapsterForm.baseMonthlyPay) || 1300000,
               serviceCommissionRate: Number(newCapsterForm.serviceCommissionRate) || 40,
+              serviceCommissionType: newCapsterForm.serviceCommissionType,
               productCommissionRate: Number(newCapsterForm.productCommissionRate) || 10,
+              productCommissionType: newCapsterForm.productCommissionType,
               treatmentCommissions: newCapsterForm.treatmentCommissions || [],
             }
           : c
@@ -1303,7 +1367,9 @@ export default function AdminDashboardPage() {
       phone: newCapsterForm.phone.trim(),
       baseMonthlyPay: Number(newCapsterForm.baseMonthlyPay) || 1300000,
       serviceCommissionRate: Number(newCapsterForm.serviceCommissionRate) || 40,
+      serviceCommissionType: newCapsterForm.serviceCommissionType,
       productCommissionRate: Number(newCapsterForm.productCommissionRate) || 10,
+      productCommissionType: newCapsterForm.productCommissionType,
       treatmentCommissions: newCapsterForm.treatmentCommissions || [],
     };
 
@@ -1407,7 +1473,10 @@ export default function AdminDashboardPage() {
       if (Array.isArray(data.reviews)) setReviewList(data.reviews);
       if (Array.isArray(data.capsters)) setRegisteredCapsters(data.capsters);
       if (Array.isArray(data.customers)) setCustomerList(data.customers);
-      if (data.settings) setStudioSettings(data.settings);
+      if (data.settings) {
+        setStudioSettings(data.settings);
+        setLastSavedStudioSettings(data.settings);
+      }
     } catch (e) {
       console.error("Workspace sync error:", e);
     }
@@ -5209,11 +5278,22 @@ export default function AdminDashboardPage() {
                     const daysPresent = attendanceList.filter((a) => a.capsterId === c.id).length;
                     const totalBasePay = c.baseMonthlyPay || 0;
                     const baseDaily = Math.round(totalBasePay / 26);
-                    const capsterOvertimeOmset = transactions
-                      .filter((t) => t.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && t.status === "Lunas" && t.isOvertime)
-                      .reduce((sum, t) => sum + t.totalAmount, 0);
-                    const serviceComm = Math.round(capsterOvertimeOmset * ((c.serviceCommissionRate || 40) / 100));
-                    const prodComm = 0;
+                    const capsterOvertimeTrx = transactions
+                      .filter((t) => t.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && t.status === "Lunas" && t.isOvertime);
+                    const capsterOvertimeOmset = capsterOvertimeTrx.reduce((sum, t) => sum + t.totalAmount, 0);
+                    const serviceComm =
+                      c.serviceCommissionType === "fixed"
+                        ? capsterOvertimeTrx.length * (c.serviceCommissionRate || 0)
+                        : Math.round(capsterOvertimeOmset * ((c.serviceCommissionRate || 40) / 100));
+                    const capsterProductItems = transactions
+                      .filter((t) => t.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && t.status === "Lunas")
+                      .flatMap((t) => (t.items || []).filter((it) => stockList.some((s) => s.name === it.name)));
+                    const capsterProductOmset = capsterProductItems.reduce((sum, it) => sum + (Number(it.price) || 0) * (Number(it.quantity) || 1), 0);
+                    const capsterProductQty = capsterProductItems.reduce((sum, it) => sum + (Number(it.quantity) || 1), 0);
+                    const prodComm =
+                      c.productCommissionType === "fixed"
+                        ? capsterProductQty * (c.productCommissionRate || 0)
+                        : Math.round(capsterProductOmset * ((c.productCommissionRate || 10) / 100));
                     const treatmentRules = Array.isArray(c.treatmentCommissions) ? c.treatmentCommissions : [];
                     const treatmentComm = transactions
                       .filter((t) => t.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && t.status === "Lunas")
@@ -5509,10 +5589,10 @@ export default function AdminDashboardPage() {
             <div className="space-y-6 max-w-3xl">
               <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                 <h3 className="font-serif text-lg font-bold text-neutral-900">
-                  Pengaturan General — Jadwal Absen &amp; Lembur
+                  Pengaturan General — Jadwal, Loyalty &amp; Kasbon
                 </h3>
                 <p className="text-xs text-neutral-500 mt-1">
-                  Atur jam absen awal dan jam absen akhir sebagai patokan otomatis status terlambat absensi dan perhitungan bonus komisi lembur capster.
+                  Atur jam absen awal/akhir, target loyalty card, dan batas maksimal kasbon capster.
                 </p>
 
                 <form onSubmit={handleSaveStudioSettings} className="mt-6 space-y-5">
@@ -5582,12 +5662,35 @@ export default function AdminDashboardPage() {
                       </p>
                     </div>
 
+                    <div className="p-4 bg-neutral-50 border-2 border-neutral-950 rounded-xl">
+                      <label className="block text-[11px] uppercase tracking-wider font-bold text-neutral-800 mb-1.5">
+                        Maksimal Kasbon per Capster (Rp)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={formatRibuan(studioSettings.maxKasbonAmount)}
+                        onChange={(e) =>
+                          setStudioSettings((prev) => ({
+                            ...prev,
+                            maxKasbonAmount: parseRibuan(e.target.value),
+                          }))
+                        }
+                        placeholder="500.000"
+                        required
+                        className="w-full sm:w-64 px-3.5 py-2.5 bg-white border-2 border-neutral-950 rounded-xl text-sm font-mono font-bold text-neutral-950 focus:outline-none"
+                      />
+                      <p className="text-[11px] text-neutral-500 mt-2">
+                        Jika total kasbon aktif (Menunggu / Disetujui) capster mencapai <strong className="text-neutral-900">Rp {studioSettings.maxKasbonAmount.toLocaleString("id-ID")}</strong>, akun capster tidak dapat mengajukan kasbon lagi.
+                      </p>
+                    </div>
+
                   <div className="p-4 bg-neutral-950 text-white rounded-xl border-2 border-neutral-950 text-xs space-y-1">
                     <div className="font-bold uppercase tracking-wider text-neutral-300 text-[10px]">
                       Ringkasan Aturan Aktif
                     </div>
                     <div>
-                      Jam Operasional Normal: <span className="font-mono font-bold">{studioSettings.attendanceStartTime} - {studioSettings.attendanceEndTime} WIB</span> • Loyalty: <span className="font-mono font-bold">Cukur {studioSettings.loyaltyTargetCuts}x Gratis 1x</span>
+                      Jam Operasional Normal: <span className="font-mono font-bold">{studioSettings.attendanceStartTime} - {studioSettings.attendanceEndTime} WIB</span> • Loyalty: <span className="font-mono font-bold">Cukur {studioSettings.loyaltyTargetCuts}x Gratis 1x</span> • Maks. Kasbon: <span className="font-mono font-bold">Rp {studioSettings.maxKasbonAmount.toLocaleString("id-ID")}</span>
                     </div>
                     <div className="text-neutral-300">
                       Absen masuk di atas {studioSettings.attendanceStartTime} WIB = Terlambat. Transaksi di luar {studioSettings.attendanceStartTime} - {studioSettings.attendanceEndTime} WIB = Bonus Komisi Lembur.
@@ -5600,7 +5703,7 @@ export default function AdminDashboardPage() {
                       disabled={isSavingSettings}
                       className="px-6 py-2.5 bg-neutral-950 hover:bg-neutral-800 text-white text-xs font-bold uppercase tracking-wider rounded-xl border-2 border-neutral-950 shadow-[3px_3px_0px_#525252] cursor-pointer disabled:opacity-50"
                     >
-                      {isSavingSettings ? "Menyimpan..." : "Simpan Pengaturan Jadwal"}
+                      {isSavingSettings ? "Menyimpan..." : "Simpan Pengaturan General"}
                     </button>
                   </div>
                 </form>
@@ -6016,35 +6119,85 @@ export default function AdminDashboardPage() {
                         </div>
                         <div>
                           <label className="block text-[10px] uppercase font-bold text-neutral-600 mb-1">
-                            Komisi Lembur Jasa (%) *
+                            Komisi Lembur Jasa *
                           </label>
-                          <input
-                            type="number"
-                            required
-                            min={0}
-                            max={100}
-                            value={newCapsterForm.serviceCommissionRate}
-                            onChange={(e) =>
-                              setNewCapsterForm({ ...newCapsterForm, serviceCommissionRate: Number(e.target.value) })
-                            }
-                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs bg-white font-bold focus:outline-none focus:border-neutral-900"
-                          />
+                          <div className="flex items-center gap-1.5">
+                            <select
+                              value={newCapsterForm.serviceCommissionType}
+                              onChange={(e) => {
+                                const nextType = e.target.value as "percent" | "fixed";
+                                setNewCapsterForm({
+                                  ...newCapsterForm,
+                                  serviceCommissionType: nextType,
+                                  serviceCommissionRate: nextType === "percent" ? 40 : 15000,
+                                });
+                              }}
+                              className="px-2 py-2 border-2 border-neutral-950 rounded-xl text-[11px] font-bold bg-white focus:outline-none flex-shrink-0"
+                            >
+                              <option value="percent">%</option>
+                              <option value="fixed">Rp</option>
+                            </select>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              required
+                              value={
+                                newCapsterForm.serviceCommissionType === "fixed"
+                                  ? formatRibuan(newCapsterForm.serviceCommissionRate)
+                                  : String(newCapsterForm.serviceCommissionRate)
+                              }
+                              onChange={(e) => {
+                                const val =
+                                  newCapsterForm.serviceCommissionType === "fixed"
+                                    ? parseRibuan(e.target.value)
+                                    : Math.min(100, Math.max(0, Number(e.target.value.replace(/\D/g, "") || 0)));
+                                setNewCapsterForm({ ...newCapsterForm, serviceCommissionRate: val });
+                              }}
+                              placeholder={newCapsterForm.serviceCommissionType === "fixed" ? "15.000" : "40"}
+                              className="flex-1 min-w-0 w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs bg-white font-mono font-bold focus:outline-none focus:border-neutral-900"
+                            />
+                          </div>
                         </div>
                         <div>
                           <label className="block text-[10px] uppercase font-bold text-neutral-600 mb-1">
-                            Insentif Produk Retail (%) *
+                            Insentif Produk Retail *
                           </label>
-                          <input
-                            type="number"
-                            required
-                            min={0}
-                            max={100}
-                            value={newCapsterForm.productCommissionRate}
-                            onChange={(e) =>
-                              setNewCapsterForm({ ...newCapsterForm, productCommissionRate: Number(e.target.value) })
-                            }
-                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs bg-white font-bold focus:outline-none focus:border-neutral-900"
-                          />
+                          <div className="flex items-center gap-1.5">
+                            <select
+                              value={newCapsterForm.productCommissionType}
+                              onChange={(e) => {
+                                const nextType = e.target.value as "percent" | "fixed";
+                                setNewCapsterForm({
+                                  ...newCapsterForm,
+                                  productCommissionType: nextType,
+                                  productCommissionRate: nextType === "percent" ? 10 : 10000,
+                                });
+                              }}
+                              className="px-2 py-2 border-2 border-neutral-950 rounded-xl text-[11px] font-bold bg-white focus:outline-none flex-shrink-0"
+                            >
+                              <option value="percent">%</option>
+                              <option value="fixed">Rp</option>
+                            </select>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              required
+                              value={
+                                newCapsterForm.productCommissionType === "fixed"
+                                  ? formatRibuan(newCapsterForm.productCommissionRate)
+                                  : String(newCapsterForm.productCommissionRate)
+                              }
+                              onChange={(e) => {
+                                const val =
+                                  newCapsterForm.productCommissionType === "fixed"
+                                    ? parseRibuan(e.target.value)
+                                    : Math.min(100, Math.max(0, Number(e.target.value.replace(/\D/g, "") || 0)));
+                                setNewCapsterForm({ ...newCapsterForm, productCommissionRate: val });
+                              }}
+                              placeholder={newCapsterForm.productCommissionType === "fixed" ? "10.000" : "10"}
+                              className="flex-1 min-w-0 w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs bg-white font-mono font-bold focus:outline-none focus:border-neutral-900"
+                            />
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -6734,18 +6887,51 @@ export default function AdminDashboardPage() {
           {activeTab === "kasbon" && (
             <div className="space-y-6">
               {/* Form Ajukan Kasbon Baru */}
+              {(() => {
+                const targetName = user.role === "capster" ? user.name : kasbonForm.capsterName;
+                const activeKasbonUsed = kasbonList
+                  .filter(
+                    (k) =>
+                      k.capsterName.toLowerCase() === targetName.toLowerCase() &&
+                      (k.status === "Menunggu" || k.status === "Disetujui")
+                  )
+                  .reduce((sum, k) => sum + k.nominal, 0);
+                const maxKasbonLimit = studioSettings.maxKasbonAmount || 0;
+                const remainingKasbon = maxKasbonLimit > 0 ? Math.max(0, maxKasbonLimit - activeKasbonUsed) : Infinity;
+                const isLimitReached = maxKasbonLimit > 0 && remainingKasbon <= 0;
+
+                return (
               <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
-                <div className="flex items-center justify-between pb-4 border-b border-neutral-100 mb-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-neutral-100 mb-4">
                   <div>
                     <h3 className="font-serif text-base font-bold text-neutral-900">Form Pengajuan Kasbon Capster</h3>
                     <p className="text-xs text-neutral-500">
                       Capster dapat mengajukan kasbon kebutuhan mendesak yang akan diproses persetujuannya oleh Super Admin
                     </p>
                   </div>
-                  <span className="text-xs px-2.5 py-1 bg-neutral-100 rounded-xl text-neutral-700 font-bold">
-                    Maks. Rp 1.000.000 / Bulan
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs px-2.5 py-1 bg-neutral-100 rounded-xl text-neutral-700 font-bold">
+                      Maks. Rp {maxKasbonLimit.toLocaleString("id-ID")}
+                    </span>
+                    {maxKasbonLimit > 0 && (
+                      <span
+                        className={`text-xs px-2.5 py-1 rounded-xl font-bold ${
+                          isLimitReached
+                            ? "bg-rose-100 text-rose-700 border border-rose-300"
+                            : "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                        }`}
+                      >
+                        Sisa Limit: Rp {remainingKasbon.toLocaleString("id-ID")}
+                      </span>
+                    )}
+                  </div>
                 </div>
+
+                {isLimitReached && (
+                  <div className="mb-4 p-3 bg-rose-50 border-2 border-rose-500 rounded-xl text-xs font-bold text-rose-800">
+                    Batas maksimal kasbon (Rp {maxKasbonLimit.toLocaleString("id-ID")}) sudah tercapai. Anda tidak dapat mengajukan kasbon lagi sebelum kasbon aktif lunas/ditolak.
+                  </div>
+                )}
 
                 <form onSubmit={handleApplyKasbon} className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
@@ -6754,8 +6940,9 @@ export default function AdminDashboardPage() {
                     </label>
                     <input
                       type="text"
-                      value={kasbonForm.capsterName}
+                      value={targetName}
                       onChange={(e) => setKasbonForm({ ...kasbonForm, capsterName: e.target.value })}
+                      readOnly={user.role === "capster"}
                       required
                       className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-neutral-50"
                     />
@@ -6766,12 +6953,14 @@ export default function AdminDashboardPage() {
                       Nominal Kasbon (Rp):
                     </label>
                     <input
-                      type="number"
-                      value={kasbonForm.nominal}
-                      onChange={(e) => setKasbonForm({ ...kasbonForm, nominal: e.target.value })}
-                      placeholder="Contoh: 300000"
+                      type="text"
+                      inputMode="numeric"
+                      value={formatRibuan(kasbonForm.nominal)}
+                      onChange={(e) => setKasbonForm({ ...kasbonForm, nominal: String(parseRibuan(e.target.value) || "") })}
+                      placeholder="Contoh: 300.000"
+                      disabled={isLimitReached}
                       required
-                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
+                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs font-mono font-bold focus:outline-none focus:border-neutral-900 disabled:bg-neutral-100 disabled:cursor-not-allowed"
                     />
                   </div>
 
@@ -6784,21 +6973,25 @@ export default function AdminDashboardPage() {
                       value={kasbonForm.reason}
                       onChange={(e) => setKasbonForm({ ...kasbonForm, reason: e.target.value })}
                       placeholder="Contoh: Keperluan perbaikan motor"
+                      disabled={isLimitReached}
                       required
-                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
+                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 disabled:bg-neutral-100 disabled:cursor-not-allowed"
                     />
                   </div>
 
                   <div className="sm:col-span-3 text-right mt-2">
                     <button
                       type="submit"
-                      className="px-6 py-2.5 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-bold uppercase tracking-wider rounded-xl transition-colors cursor-pointer"
+                      disabled={isLimitReached}
+                      className="px-6 py-2.5 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-bold uppercase tracking-wider rounded-xl transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      Kirim Pengajuan Kasbon
+                      {isLimitReached ? "Limit Kasbon Tercapai" : "Kirim Pengajuan Kasbon"}
                     </button>
                   </div>
                 </form>
               </div>
+                );
+              })()}
 
               {/* Kasbon History Table & Approval Actions */}
               <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">

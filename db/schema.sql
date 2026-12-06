@@ -13,7 +13,9 @@ CREATE TABLE IF NOT EXISTS capsters (
   phone VARCHAR(30),
   base_monthly_pay INTEGER NOT NULL DEFAULT 1300000,
   service_commission_rate INTEGER NOT NULL DEFAULT 40,
+  service_commission_type VARCHAR(10) NOT NULL DEFAULT 'percent',
   product_commission_rate INTEGER NOT NULL DEFAULT 10,
+  product_commission_type VARCHAR(10) NOT NULL DEFAULT 'percent',
   treatment_commissions JSONB NOT NULL DEFAULT '[]'::jsonb,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );

@@ -22,6 +22,30 @@ export async function POST(req: Request) {
     const reason = String(body.reason || "").trim();
     const date = String(body.date || "Hari Ini");
 
+    const settingsRows = await sql`
+      SELECT max_kasbon_amount FROM studio_settings WHERE id = 'default' LIMIT 1
+    `;
+    const maxKasbonAmount = Number(settingsRows[0]?.max_kasbon_amount) || 500000;
+
+    const existingRows = await sql`
+      SELECT COALESCE(SUM(nominal), 0)::int AS active_total
+      FROM kasbon
+      WHERE LOWER(capster_name) = LOWER(${capsterName})
+        AND status IN ('Menunggu', 'Disetujui')
+    `;
+    const activeTotal = Number(existingRows[0]?.active_total) || 0;
+
+    if (maxKasbonAmount > 0 && activeTotal + nominal > maxKasbonAmount) {
+      const remaining = Math.max(0, maxKasbonAmount - activeTotal);
+      return NextResponse.json(
+        {
+          ok: false,
+          error: `Batas maksimal kasbon Rp ${maxKasbonAmount.toLocaleString("id-ID")} terlampaui. Sisa limit Anda: Rp ${remaining.toLocaleString("id-ID")}.`,
+        },
+        { status: 400 }
+      );
+    }
+
     await sql`
       INSERT INTO kasbon (id, capster_name, branch_id, nominal, reason, date, status)
       VALUES (${id}, ${capsterName}, ${branchId}, ${nominal}, ${reason}, ${date}, 'Menunggu')

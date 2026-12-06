@@ -69,20 +69,21 @@ export async function GET() {
       ),
       safeQuery("capsters", () =>
         isSuperAdmin
-          ? sql`SELECT id, name, branch_id, branch_name, role, username, nik_ktp, address, phone, base_monthly_pay, service_commission_rate, product_commission_rate, treatment_commissions FROM capsters ORDER BY id ASC`
-          : sql`SELECT id, name, branch_id, branch_name, role, base_monthly_pay, service_commission_rate, product_commission_rate, treatment_commissions FROM capsters ORDER BY id ASC`
+          ? sql`SELECT id, name, branch_id, branch_name, role, username, nik_ktp, address, phone, base_monthly_pay, service_commission_rate, service_commission_type, product_commission_rate, product_commission_type, treatment_commissions FROM capsters ORDER BY id ASC`
+          : sql`SELECT id, name, branch_id, branch_name, role, base_monthly_pay, service_commission_rate, service_commission_type, product_commission_rate, product_commission_type, treatment_commissions FROM capsters ORDER BY id ASC`
       ),
       safeQuery("customers", () =>
         sql`SELECT id, name, phone, branch_id, stamps_count, total_spent, last_visit_at FROM customers ORDER BY last_visit_at DESC`
       ),
       safeQuery("studio_settings", () =>
-        sql`SELECT attendance_start_time, attendance_end_time, loyalty_target_cuts FROM studio_settings WHERE id = 'default' LIMIT 1`
+        sql`SELECT attendance_start_time, attendance_end_time, loyalty_target_cuts, max_kasbon_amount FROM studio_settings WHERE id = 'default' LIMIT 1`
       ),
     ]);
 
     const attendanceStartTime = String(settingsRows[0]?.attendance_start_time || "10:00");
     const attendanceEndTime = String(settingsRows[0]?.attendance_end_time || "21:00");
     const loyaltyTargetCuts = Math.max(1, Number(settingsRows[0]?.loyalty_target_cuts) || 6);
+    const maxKasbonAmount = Number(settingsRows[0]?.max_kasbon_amount) || 500000;
     const [startH, startM] = attendanceStartTime.split(":").map(Number);
     const [endH, endM] = attendanceEndTime.split(":").map(Number);
     const startTotalMin = (startH || 10) * 60 + (startM || 0);
@@ -211,7 +212,9 @@ export async function GET() {
         phone: c.phone,
         baseMonthlyPay: Number(c.base_monthly_pay || 1300000),
         serviceCommissionRate: Number(c.service_commission_rate || 40),
+        serviceCommissionType: c.service_commission_type === "fixed" ? "fixed" : "percent",
         productCommissionRate: Number(c.product_commission_rate || 10),
+        productCommissionType: c.product_commission_type === "fixed" ? "fixed" : "percent",
         treatmentCommissions: Array.isArray(c.treatment_commissions)
           ? c.treatment_commissions
           : typeof c.treatment_commissions === "string"
@@ -239,6 +242,7 @@ export async function GET() {
         attendanceStartTime,
         attendanceEndTime,
         loyaltyTargetCuts,
+        maxKasbonAmount,
       },
     });
   } catch (err) {

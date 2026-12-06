@@ -1,0 +1,72 @@
+import { NextResponse } from "next/server";
+import { getDb } from "@/lib/db";
+import { getServerSession } from "@/lib/auth";
+
+export async function GET() {
+  try {
+    const sql = getDb();
+    const rows = await sql`
+      SELECT attendance_start_time, attendance_end_time
+      FROM studio_settings
+      WHERE id = 'default'
+      LIMIT 1
+    `;
+    const row = rows[0];
+    return NextResponse.json({
+      ok: true,
+      settings: {
+        attendanceStartTime: row?.attendance_start_time || "10:00",
+        attendanceEndTime: row?.attendance_end_time || "21:00",
+      },
+    });
+  } catch (err) {
+    console.error("GET /api/settings error:", err);
+    return NextResponse.json({
+      ok: true,
+      settings: { attendanceStartTime: "10:00", attendanceEndTime: "21:00" },
+    });
+  }
+}
+
+export async function POST(req: Request) {
+  const session = await getServerSession();
+  if (!session || session.role !== "super_admin") {
+    return NextResponse.json({ ok: false, error: "Hanya Super Admin yang dapat mengubah pengaturan." }, { status: 403 });
+  }
+
+  try {
+    const body = await req.json();
+    const startTime = String(body.attendanceStartTime || "").trim();
+    const endTime = String(body.attendanceEndTime || "").trim();
+
+    if (!/^\d{2}:\d{2}$/.test(startTime) || !/^\d{2}:\d{2}$/.test(endTime)) {
+      return NextResponse.json({ ok: false, error: "Format jam harus HH:MM (contoh: 10:00)." }, { status: 400 });
+    }
+
+    const sql = getDb();
+    await sql`
+      CREATE TABLE IF NOT EXISTS studio_settings (
+        id VARCHAR(30) PRIMARY KEY,
+        attendance_start_time VARCHAR(10) NOT NULL DEFAULT '10:00',
+        attendance_end_time VARCHAR(10) NOT NULL DEFAULT '21:00',
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+      )
+    `;
+    await sql`
+      INSERT INTO studio_settings (id, attendance_start_time, attendance_end_time, updated_at)
+      VALUES ('default', ${startTime}, ${endTime}, NOW())
+      ON CONFLICT (id) DO UPDATE SET
+        attendance_start_time = EXCLUDED.attendance_start_time,
+        attendance_end_time = EXCLUDED.attendance_end_time,
+        updated_at = NOW()
+    `;
+
+    return NextResponse.json({
+      ok: true,
+      settings: { attendanceStartTime: startTime, attendanceEndTime: endTime },
+    });
+  } catch (err) {
+    console.error("POST /api/settings error:", err);
+    return NextResponse.json({ ok: false, error: "Gagal menyimpan pengaturan." }, { status: 500 });
+  }
+}

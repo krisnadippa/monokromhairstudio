@@ -145,6 +145,7 @@ export default function AdminDashboardPage() {
     | "capsters"
     | "packages"
     | "customers"
+    | "general"
   >("dashboard");
 
   // User & Branch State
@@ -300,6 +301,38 @@ export default function AdminDashboardPage() {
     }[]
   >([]);
   const [customerSearchQuery, setCustomerSearchQuery] = useState("");
+  const [studioSettings, setStudioSettings] = useState<{
+    attendanceStartTime: string;
+    attendanceEndTime: string;
+  }>({
+    attendanceStartTime: "10:00",
+    attendanceEndTime: "21:00",
+  });
+  const [isSavingSettings, setIsSavingSettings] = useState(false);
+
+  const handleSaveStudioSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSavingSettings(true);
+    try {
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(studioSettings),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || "Gagal menyimpan pengaturan.", "error");
+        return;
+      }
+      if (data.settings) setStudioSettings(data.settings);
+      showToast("Jadwal absen awal & akhir berhasil disimpan ke database!");
+      refreshWorkspaceFromDb();
+    } catch {
+      showToast("Koneksi gagal saat menyimpan pengaturan.", "error");
+    } finally {
+      setIsSavingSettings(false);
+    }
+  };
   const [posSuccessMsg, setPosSuccessMsg] = useState("");
 
   const POS_ITEMS: PosCartItem[] = [
@@ -563,7 +596,13 @@ export default function AdminDashboardPage() {
 
     const now = new Date();
     const currentHour = now.getHours();
-    const isOvertime = currentHour < 10 || currentHour >= 21;
+    const currentMin = now.getMinutes();
+    const currentTotalMin = currentHour * 60 + currentMin;
+    const [startH, startM] = studioSettings.attendanceStartTime.split(":").map(Number);
+    const [endH, endM] = studioSettings.attendanceEndTime.split(":").map(Number);
+    const startTotalMin = (startH || 10) * 60 + (startM || 0);
+    const endTotalMin = (endH || 21) * 60 + (endM || 0);
+    const isOvertime = currentTotalMin < startTotalMin || currentTotalMin >= endTotalMin;
     const timeStr = `Hari ini, ${now.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })} WIB`;
 
     const discount = promoDiscountAmount;
@@ -1340,6 +1379,7 @@ export default function AdminDashboardPage() {
       if (Array.isArray(data.reviews)) setReviewList(data.reviews);
       if (Array.isArray(data.capsters)) setRegisteredCapsters(data.capsters);
       if (Array.isArray(data.customers)) setCustomerList(data.customers);
+      if (data.settings) setStudioSettings(data.settings);
     } catch (e) {
       console.error("Workspace sync error:", e);
     }
@@ -1609,15 +1649,17 @@ export default function AdminDashboardPage() {
       return;
     }
 
-    // 5. Cek jam masuk pagi (Batas toleransi: 10:00 WIB)
+    // 5. Cek jam masuk pagi (Batas toleransi sesuai General Settings)
     const now = new Date();
     const currentHours = now.getHours();
     const currentMinutes = now.getMinutes();
     const timeStr = now.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) + " WIB";
 
-    // Jam masuk pagi studio batas pukul 10:00 WIB
-    const isLate = currentHours > 10 || (currentHours === 10 && currentMinutes > 0);
-    const lateMinutes = isLate ? (currentHours - 10) * 60 + currentMinutes : 0;
+    const [limitH, limitM] = studioSettings.attendanceStartTime.split(":").map(Number);
+    const limitTotalMin = (limitH || 10) * 60 + (limitM || 0);
+    const clockInTotalMin = currentHours * 60 + currentMinutes;
+    const isLate = clockInTotalMin > limitTotalMin;
+    const lateMinutes = isLate ? clockInTotalMin - limitTotalMin : 0;
     const status: "Tepat Waktu" | "Terlambat" = isLate ? "Terlambat" : "Tepat Waktu";
 
     const newAttendance: AttendanceItem = {
@@ -1641,7 +1683,7 @@ export default function AdminDashboardPage() {
       body: JSON.stringify(newAttendance),
     }).catch(() => {});
     setClockInSuccess(
-      `Presensi Berhasil! [${foundCapster.id}] ${foundCapster.name} hadir pukul ${timeStr}. Status: ${status} ${isLate ? `(Terlambat ${lateMinutes} menit - Batas 10:00 WIB)` : "(Tepat Waktu)"}.`
+      `Presensi Berhasil! [${foundCapster.id}] ${foundCapster.name} hadir pukul ${timeStr}. Status: ${status} ${isLate ? `(Terlambat ${lateMinutes} menit - Batas ${studioSettings.attendanceStartTime} WIB)` : "(Tepat Waktu)"}.`
     );
     setClockInForm({ capsterId: "" });
     setCapturedPhoto(null);
@@ -2643,6 +2685,27 @@ export default function AdminDashboardPage() {
                   </div>
                   )}
                 </div>
+
+                <div className="pt-2 border-t border-neutral-800">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab("general");
+                      setIsSidebarOpen(false);
+                    }}
+                    className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
+                      activeTab === "general"
+                        ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                        : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                    }`}
+                  >
+                    <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                    </svg>
+                    <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>GENERAL</span>
+                  </button>
+                </div>
                 </>
             )}
           </nav>
@@ -2697,6 +2760,7 @@ export default function AdminDashboardPage() {
                 {activeTab === "capsters" && "Manajemen Akun & ID Capster Resmi"}
                 {activeTab === "packages" && "Manajemen Paket Layanan Studio"}
                 {activeTab === "customers" && "Manajemen Customer & Kartu Loyalty"}
+                {activeTab === "general" && "Pengaturan General & Jadwal Operasional"}
                 {activeTab === "reviews" && (user.role === "capster" ? "Penilaian & Ulasan Pelanggan Saya" : "Rekapitulasi Penilaian Kinerja Seluruh Capster")}
                 {activeTab === "finance" && "Laporan Keuangan & Omset Cabang"}
                 {activeTab === "attendance" && "Data Presensi & Kehadiran Capster"}
@@ -4377,14 +4441,14 @@ export default function AdminDashboardPage() {
                       ATURAN PRESENSI HARIAN MONOKROM HAIR STUDIO
                     </h4>
                     <p className="text-[11px] text-neutral-400 mt-0.5">
-                      Jam masuk kerja pagi maksimal pukul <strong className="text-amber-400">10:00 WIB</strong>. Lewat dari pukul 10:00 otomatis tercatat <strong className="text-rose-400">Terlambat</strong>.
+                      Jam masuk kerja pagi maksimal pukul <strong className="text-amber-400">{studioSettings.attendanceStartTime} WIB</strong>. Lewat dari pukul {studioSettings.attendanceStartTime} otomatis tercatat <strong className="text-rose-400">Terlambat</strong>. Jam akhir operasional: <strong className="text-amber-400">{studioSettings.attendanceEndTime} WIB</strong>.
                       Presensi wajib menggunakan <strong className="text-amber-400">ID Capster Resmi</strong> &amp; foto live selfie langsung dari kamera.
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="px-3 py-1 bg-neutral-800 rounded-xl text-neutral-300 font-mono font-bold text-xs">
-                    Batas: 10:00 WIB
+                    Batas: {studioSettings.attendanceStartTime} WIB
                   </span>
                 </div>
               </div>
@@ -5346,6 +5410,81 @@ export default function AdminDashboardPage() {
           {/* =========================================================================
               TAB: PENILAIAN & ULASAN CAPSTER (RATING & FEEDBACK PELANGGAN)
           ========================================================================= */}
+          {activeTab === "general" && user.role === "super_admin" && (
+            <div className="space-y-6 max-w-3xl">
+              <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <h3 className="font-serif text-lg font-bold text-neutral-900">
+                  Pengaturan General — Jadwal Absen &amp; Lembur
+                </h3>
+                <p className="text-xs text-neutral-500 mt-1">
+                  Atur jam absen awal dan jam absen akhir sebagai patokan otomatis status terlambat absensi dan perhitungan bonus komisi lembur capster.
+                </p>
+
+                <form onSubmit={handleSaveStudioSettings} className="mt-6 space-y-5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="p-4 bg-neutral-50 border-2 border-neutral-950 rounded-xl">
+                      <label className="block text-[11px] uppercase tracking-wider font-bold text-neutral-800 mb-1.5">
+                        Jadwal Absen Awal (Jam Buka)
+                      </label>
+                      <input
+                        type="time"
+                        value={studioSettings.attendanceStartTime}
+                        onChange={(e) =>
+                          setStudioSettings((prev) => ({ ...prev, attendanceStartTime: e.target.value }))
+                        }
+                        required
+                        className="w-full px-3.5 py-2.5 bg-white border-2 border-neutral-950 rounded-xl text-sm font-mono font-bold text-neutral-950 focus:outline-none"
+                      />
+                      <p className="text-[11px] text-neutral-500 mt-2">
+                        Absen masuk lewat dari jam ini otomatis tercatat <strong className="text-rose-600">Terlambat</strong>. Transaksi sebelum jam ini dihitung <strong className="text-amber-700">Lembur</strong>.
+                      </p>
+                    </div>
+
+                    <div className="p-4 bg-neutral-50 border-2 border-neutral-950 rounded-xl">
+                      <label className="block text-[11px] uppercase tracking-wider font-bold text-neutral-800 mb-1.5">
+                        Jadwal Absen Akhir (Jam Tutup)
+                      </label>
+                      <input
+                        type="time"
+                        value={studioSettings.attendanceEndTime}
+                        onChange={(e) =>
+                          setStudioSettings((prev) => ({ ...prev, attendanceEndTime: e.target.value }))
+                        }
+                        required
+                        className="w-full px-3.5 py-2.5 bg-white border-2 border-neutral-950 rounded-xl text-sm font-mono font-bold text-neutral-950 focus:outline-none"
+                      />
+                      <p className="text-[11px] text-neutral-500 mt-2">
+                        Transaksi POS pada atau setelah jam ini otomatis masuk ke <strong className="text-amber-700">Komisi Lembur Jasa</strong> di Slip Gaji capster.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="p-4 bg-neutral-950 text-white rounded-xl border-2 border-neutral-950 text-xs space-y-1">
+                    <div className="font-bold uppercase tracking-wider text-neutral-300 text-[10px]">
+                      Ringkasan Aturan Aktif
+                    </div>
+                    <div>
+                      Jam Operasional Normal: <span className="font-mono font-bold">{studioSettings.attendanceStartTime} - {studioSettings.attendanceEndTime} WIB</span>
+                    </div>
+                    <div className="text-neutral-300">
+                      Absen masuk di atas {studioSettings.attendanceStartTime} WIB = Terlambat. Transaksi di luar {studioSettings.attendanceStartTime} - {studioSettings.attendanceEndTime} WIB = Bonus Komisi Lembur.
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={isSavingSettings}
+                      className="px-6 py-2.5 bg-neutral-950 hover:bg-neutral-800 text-white text-xs font-bold uppercase tracking-wider rounded-xl border-2 border-neutral-950 shadow-[3px_3px_0px_#525252] cursor-pointer disabled:opacity-50"
+                    >
+                      {isSavingSettings ? "Menyimpan..." : "Simpan Pengaturan Jadwal"}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
           {activeTab === "customers" && (
             <div className="space-y-6">
               <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] flex flex-col sm:flex-row sm:items-center justify-between gap-4">

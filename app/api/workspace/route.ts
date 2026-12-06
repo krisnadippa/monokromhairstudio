@@ -33,6 +33,7 @@ export async function GET() {
       reviewRows,
       capsterRows,
       customerRows,
+      settingsRows,
     ] = await Promise.all([
       safeQuery("bookings", () =>
         isSuperAdmin
@@ -74,7 +75,17 @@ export async function GET() {
       safeQuery("customers", () =>
         sql`SELECT id, name, phone, branch_id, stamps_count, total_spent, last_visit_at FROM customers ORDER BY last_visit_at DESC`
       ),
+      safeQuery("studio_settings", () =>
+        sql`SELECT attendance_start_time, attendance_end_time FROM studio_settings WHERE id = 'default' LIMIT 1`
+      ),
     ]);
+
+    const attendanceStartTime = String(settingsRows[0]?.attendance_start_time || "10:00");
+    const attendanceEndTime = String(settingsRows[0]?.attendance_end_time || "21:00");
+    const [startH, startM] = attendanceStartTime.split(":").map(Number);
+    const [endH, endM] = attendanceEndTime.split(":").map(Number);
+    const startTotalMin = (startH || 10) * 60 + (startM || 0);
+    const endTotalMin = (endH || 21) * 60 + (endM || 0);
 
     return NextResponse.json({
       ok: true,
@@ -95,6 +106,8 @@ export async function GET() {
       transactions: trxRows.map((t) => {
         const createdDt = t.created_at ? new Date(String(t.created_at)) : new Date();
         const wibHour = (createdDt.getUTCHours() + 7) % 24;
+        const wibMin = createdDt.getUTCMinutes();
+        const trxTotalMin = wibHour * 60 + wibMin;
         return {
           id: t.id,
           invoiceNo: t.invoice_no,
@@ -106,7 +119,7 @@ export async function GET() {
           totalAmount: Number(t.total_amount),
           discountAmount: t.discount_amount ? Number(t.discount_amount) : undefined,
           promoCode: t.promo_code || undefined,
-          isOvertime: wibHour < 10 || wibHour >= 21,
+          isOvertime: trxTotalMin < startTotalMin || trxTotalMin >= endTotalMin,
           paymentMethod: t.payment_method,
           status: t.status,
           createdAtIso: createdDt.toISOString(),
@@ -216,6 +229,10 @@ export async function GET() {
             }) + " WIB"
           : "-",
       })),
+      settings: {
+        attendanceStartTime,
+        attendanceEndTime,
+      },
     });
   } catch (err) {
     console.error("GET /api/workspace error:", err);

@@ -2434,6 +2434,24 @@ export default function AdminDashboardPage() {
                     <button
                       type="button"
                       onClick={() => {
+                        setActiveTab("customers");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "customers"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>MANAJEMEN CUSTOMER</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
                         setActiveTab("inventory");
                         setIsSidebarOpen(false);
                       }}

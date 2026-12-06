@@ -32,6 +32,7 @@ export async function GET() {
       kasbonRows,
       reviewRows,
       capsterRows,
+      customerRows,
     ] = await Promise.all([
       safeQuery("bookings", () =>
         isSuperAdmin
@@ -69,6 +70,9 @@ export async function GET() {
         isSuperAdmin
           ? sql`SELECT id, name, branch_id, branch_name, role, username, nik_ktp, address, phone, base_monthly_pay, service_commission_rate, product_commission_rate FROM capsters ORDER BY id ASC`
           : sql`SELECT id, name, branch_id, branch_name, role, base_monthly_pay, service_commission_rate, product_commission_rate FROM capsters ORDER BY id ASC`
+      ),
+      safeQuery("customers", () =>
+        sql`SELECT id, name, phone, branch_id, stamps_count, total_spent, last_visit_at FROM customers ORDER BY last_visit_at DESC`
       ),
     ]);
 
@@ -194,6 +198,23 @@ export async function GET() {
         baseMonthlyPay: Number(c.base_monthly_pay || 1300000),
         serviceCommissionRate: Number(c.service_commission_rate || 40),
         productCommissionRate: Number(c.product_commission_rate || 10),
+      })),
+      customers: customerRows.map((c) => ({
+        id: c.id,
+        name: c.name,
+        phone: c.phone,
+        branchId: c.branch_id,
+        stampsCount: Number(c.stamps_count) || 0,
+        totalSpent: Number(c.total_spent) || 0,
+        lastVisitAt: c.last_visit_at
+          ? new Date(String(c.last_visit_at)).toLocaleString("id-ID", {
+              day: "numeric",
+              month: "short",
+              year: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+            }) + " WIB"
+          : "-",
       })),
     });
   } catch (err) {

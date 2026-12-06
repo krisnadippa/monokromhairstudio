@@ -876,7 +876,7 @@ export default function LandingPage() {
             {/* Smooth Scroll to Booking Section */}
             <button
               onClick={scrollToBooking}
-              className="w-full sm:w-auto px-8 sm:px-10 py-3.5 sm:py-4 bg-neutral-900 text-white text-xs sm:text-sm uppercase tracking-[0.22em] font-semibold hover:bg-neutral-800 active:scale-95 transition-all shadow-[4px_4px_0px_#0a0a0a] rounded-none border border-neutral-900 cursor-pointer flex items-center justify-center gap-2 group"
+              className="w-full sm:w-auto px-8 sm:px-10 py-3.5 sm:py-4 bg-neutral-900 text-white text-xs sm:text-sm uppercase tracking-[0.22em] font-semibold hover:bg-neutral-800 active:scale-95 transition-all shadow-[4px_4px_0px_#0a0a0a] rounded-xl border border-neutral-900 cursor-pointer flex items-center justify-center gap-2 group"
             >
               <svg
                 className="w-4 h-4 fill-none stroke-current stroke-[2] group-hover:scale-110 transition-transform"
@@ -895,7 +895,7 @@ export default function LandingPage() {
               href="https://maps.app.goo.gl/DkHWcr5at7KUSmh56?g_st=ic"
               target="_blank"
               rel="noopener noreferrer"
-              className="px-6 sm:px-7 py-3.5 sm:py-4 bg-white text-neutral-900 text-xs uppercase tracking-[0.2em] font-medium hover:bg-neutral-100 active:scale-95 transition-all shadow-[3px_3px_0px_#0a0a0a] rounded-none border border-neutral-900 text-center min-w-[130px]"
+              className="px-6 sm:px-7 py-3.5 sm:py-4 bg-white text-neutral-900 text-xs uppercase tracking-[0.2em] font-medium hover:bg-neutral-100 active:scale-95 transition-all shadow-[3px_3px_0px_#0a0a0a] rounded-xl border border-neutral-900 text-center min-w-[130px]"
             >
               CABANG 1
             </a>
@@ -905,7 +905,7 @@ export default function LandingPage() {
               href="https://maps.app.goo.gl/iy3XtNkwZYRsdbW76?g_st=ic"
               target="_blank"
               rel="noopener noreferrer"
-              className="px-6 sm:px-7 py-3.5 sm:py-4 bg-white text-neutral-900 text-xs uppercase tracking-[0.2em] font-medium hover:bg-neutral-100 active:scale-95 transition-all shadow-[3px_3px_0px_#0a0a0a] rounded-none border border-neutral-900 text-center min-w-[130px]"
+              className="px-6 sm:px-7 py-3.5 sm:py-4 bg-white text-neutral-900 text-xs uppercase tracking-[0.2em] font-medium hover:bg-neutral-100 active:scale-95 transition-all shadow-[3px_3px_0px_#0a0a0a] rounded-xl border border-neutral-900 text-center min-w-[130px]"
             >
               CABANG 2
             </a>
@@ -917,7 +917,7 @@ export default function LandingPage() {
               rel="noopener noreferrer"
               title="Instagram Resmi @monokromhairstudio"
               aria-label="Instagram Monokrom Hair Studio"
-              className="w-[46px] h-[46px] sm:w-[48px] sm:h-[48px] bg-neutral-950 text-white hover:bg-neutral-800 border-2 border-neutral-950 shadow-[3px_3px_0px_#525252] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none active:scale-95 transition-all shadow-[3px_3px_0px_#0a0a0a] rounded-none border border-neutral-900 flex items-center justify-center group flex-shrink-0"
+              className="w-[46px] h-[46px] sm:w-[48px] sm:h-[48px] bg-neutral-950 text-white hover:bg-neutral-800 border-2 border-neutral-950 shadow-[3px_3px_0px_#525252] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none active:scale-95 transition-all shadow-[3px_3px_0px_#0a0a0a] rounded-xl border border-neutral-900 flex items-center justify-center group flex-shrink-0"
             >
               <svg
                 className="w-4 h-4 fill-none stroke-current stroke-[2] group-hover:scale-110 transition-transform"
@@ -992,14 +992,14 @@ export default function LandingPage() {
               {activePromos.map((promo) => (
                 <div
                   key={promo.id}
-                  className="bg-white border-2 border-neutral-950 rounded-none p-5 shadow-[4px_4px_0px_#0a0a0a] hover:-translate-x-[1px] hover:-translate-y-[1px] hover:shadow-[6px_6px_0px_#0a0a0a] transition-all flex flex-col justify-between"
+                  className="bg-white border-2 border-neutral-950 rounded-xl p-5 shadow-[4px_4px_0px_#0a0a0a] hover:-translate-x-[1px] hover:-translate-y-[1px] hover:shadow-[6px_6px_0px_#0a0a0a] transition-all flex flex-col justify-between"
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-3">
-                      <span className="px-2.5 py-1 bg-neutral-950 text-white font-mono font-bold text-xs tracking-wider rounded-none">
+                      <span className="px-2.5 py-1 bg-neutral-950 text-white font-mono font-bold text-xs tracking-wider rounded-xl">
                         {promo.code}
                       </span>
-                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-none bg-neutral-100 text-neutral-700 border-2 border-neutral-950">
+                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-xl bg-neutral-100 text-neutral-700 border-2 border-neutral-950">
                         {promo.branchId === "all"
                           ? "Semua Studio"
                           : promo.branchId === "cabang1"
@@ -1035,7 +1035,7 @@ export default function LandingPage() {
                     <button
                       type="button"
                       onClick={() => handleCopyPromo(promo.code)}
-                      className={`px-3.5 py-2 rounded-none text-xs font-bold uppercase tracking-wider transition-all cursor-pointer ${
+                      className={`px-3.5 py-2 rounded-xl text-xs font-bold uppercase tracking-wider transition-all cursor-pointer ${
                         copiedPromoCode === promo.code
                           ? "bg-emerald-600 text-white"
                           : "bg-neutral-950 text-white hover:bg-neutral-800 border-2 border-neutral-950 shadow-[3px_3px_0px_#525252] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none"
@@ -1077,9 +1077,9 @@ export default function LandingPage() {
               {/* Left Column: Booking Form Steps (8 Cols) */}
               <div className="lg:col-span-8 flex flex-col gap-10">
                 {/* STEP 1: Pilih Cabang */}
-                <div className="bg-white p-6 sm:p-8 border-2 border-neutral-950 rounded-none shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-6 sm:p-8 border-2 border-neutral-950 rounded-xl shadow-[4px_4px_0px_#0a0a0a]">
                   <div className="flex items-center gap-3 mb-6">
-                    <span className="w-7 h-7 rounded-none bg-neutral-950 text-white text-xs flex items-center justify-center font-bold border-2 border-neutral-950 shadow-[2px_2px_0px_#525252]">
+                    <span className="w-7 h-7 rounded-xl bg-neutral-950 text-white text-xs flex items-center justify-center font-bold border-2 border-neutral-950 shadow-[2px_2px_0px_#525252]">
                       1
                     </span>
                     <h3 className="font-serif text-lg sm:text-xl uppercase tracking-wider text-neutral-900">
@@ -1216,7 +1216,7 @@ export default function LandingPage() {
                     </div>
 
                     {registeredCapsters.filter((c) => c.branchId === selectedBranch).length === 0 ? (
-                      <div className="p-3.5 bg-neutral-50 border border-dashed border-neutral-200 rounded-none text-xs text-neutral-500 text-center">
+                      <div className="p-3.5 bg-neutral-50 border border-dashed border-neutral-200 rounded-xl text-xs text-neutral-500 text-center">
                         Belum ada capster terdaftar di cabang ini.
                       </div>
                     ) : (
@@ -1226,7 +1226,7 @@ export default function LandingPage() {
                           .map((cap) => (
                             <div
                               key={cap.id}
-                              className="p-3 bg-neutral-50 border-2 border-neutral-950 rounded-none flex items-center gap-3"
+                              className="p-3 bg-neutral-50 border-2 border-neutral-950 rounded-xl flex items-center gap-3"
                             >
                               <div className="w-8 h-8 rounded-full bg-neutral-900 text-white font-serif font-bold text-xs flex items-center justify-center flex-shrink-0">
                                 {cap.name.charAt(0)}
@@ -1247,9 +1247,9 @@ export default function LandingPage() {
                 </div>
 
                 {/* STEP 2: Pilih Layanan */}
-                <div className="bg-white p-6 sm:p-8 border-2 border-neutral-950 rounded-none shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-6 sm:p-8 border-2 border-neutral-950 rounded-xl shadow-[4px_4px_0px_#0a0a0a]">
                   <div className="flex items-center gap-3 mb-6">
-                    <span className="w-7 h-7 rounded-none bg-neutral-950 text-white text-xs flex items-center justify-center font-bold border-2 border-neutral-950 shadow-[2px_2px_0px_#525252]">
+                    <span className="w-7 h-7 rounded-xl bg-neutral-950 text-white text-xs flex items-center justify-center font-bold border-2 border-neutral-950 shadow-[2px_2px_0px_#525252]">
                       2
                     </span>
                     <h3 className="font-serif text-lg sm:text-xl uppercase tracking-wider text-neutral-900">
@@ -1306,60 +1306,12 @@ export default function LandingPage() {
                       );
                     })}
                   </div>
-
-                  {/* Separated Add-On Section */}
-                  {addonList.length > 0 && (
-                    <div className="mt-6 pt-5 border-t border-neutral-200">
-                      <div className="flex items-center justify-between mb-3">
-                        <span className="text-[11px] uppercase tracking-[0.2em] font-bold text-neutral-600">
-                          ADD-ON LAYANAN (OPSIONAL • KHUSUS STARTS FROM)
-                        </span>
-                        <span className="text-[10px] px-2 py-0.5 bg-neutral-100 text-neutral-600 rounded-none font-semibold">
-                          {selectedAddons.length} Dipilih
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {addonList.map((addon) => {
-                          const isChecked = selectedAddons.includes(addon.id);
-                          return (
-                            <button
-                              key={addon.id}
-                              type="button"
-                              onClick={() => {
-                                setSelectedAddons((prev) =>
-                                  prev.includes(addon.id)
-                                    ? prev.filter((id) => id !== addon.id)
-                                    : [...prev, addon.id]
-                                );
-                                triggerSummaryUpdate();
-                              }}
-                              className={`p-3 border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
-                                isChecked
-                                  ? "border-neutral-900 bg-neutral-900 text-white"
-                                  : "border-neutral-200 bg-neutral-50 text-neutral-800 hover:border-neutral-400"
-                              }`}
-                            >
-                              <div className="min-w-0">
-                                <span className="text-xs font-bold block truncate">{addon.name}</span>
-                                <span className={`text-[10px] block ${isChecked ? "text-neutral-300" : "text-neutral-500"}`}>
-                                  +{addon.price}
-                                </span>
-                              </div>
-                              <span className="text-[10px] uppercase tracking-wider font-bold flex-shrink-0">
-                                {isChecked ? "TERPILIH" : "+ TAMBAH"}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
                 </div>
 
                 {/* STEP 3: Pilih Tanggal & Jam */}
-                <div className="bg-white p-6 sm:p-8 border-2 border-neutral-950 rounded-none shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-6 sm:p-8 border-2 border-neutral-950 rounded-xl shadow-[4px_4px_0px_#0a0a0a]">
                   <div className="flex items-center gap-3 mb-6">
-                    <span className="w-7 h-7 rounded-none bg-neutral-950 text-white text-xs flex items-center justify-center font-bold border-2 border-neutral-950 shadow-[2px_2px_0px_#525252]">
+                    <span className="w-7 h-7 rounded-xl bg-neutral-950 text-white text-xs flex items-center justify-center font-bold border-2 border-neutral-950 shadow-[2px_2px_0px_#525252]">
                       3
                     </span>
                     <h3 className="font-serif text-lg sm:text-xl uppercase tracking-wider text-neutral-900">
@@ -1377,7 +1329,7 @@ export default function LandingPage() {
                       <button
                         type="button"
                         onClick={() => setIsCalendarOpen(!isCalendarOpen)}
-                        className="w-full px-4 py-3 bg-white border-2 border-neutral-950 font-mono font-bold text-xs sm:text-sm text-neutral-950 rounded-none cursor-pointer shadow-[3px_3px_0px_#0a0a0a] flex items-center justify-between hover:bg-[#f4f4f0] transition-colors"
+                        className="w-full px-4 py-3 bg-white border-2 border-neutral-950 font-mono font-bold text-xs sm:text-sm text-neutral-950 rounded-xl cursor-pointer shadow-[3px_3px_0px_#0a0a0a] flex items-center justify-between hover:bg-[#f4f4f0] transition-colors"
                       >
                         <span>{selectedDate || "Pilih Tanggal"}</span>
                         <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1532,7 +1484,7 @@ export default function LandingPage() {
                                 setSelectedTime(t);
                                 triggerSummaryUpdate();
                               }}
-                              className={`py-2 px-1.5 border-2 text-center transition-all rounded-none flex flex-col items-center justify-center ${
+                              className={`py-2 px-1.5 border-2 text-center transition-all rounded-xl flex flex-col items-center justify-center ${
                                 isFull
                                   ? "bg-neutral-200 text-neutral-500 border-neutral-400 cursor-not-allowed opacity-75"
                                   : isSelected
@@ -1563,9 +1515,9 @@ export default function LandingPage() {
                 </div>
 
                 {/* STEP 4: Informasi Pelanggan */}
-                <div className="bg-white p-6 sm:p-8 border-2 border-neutral-950 rounded-none shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-6 sm:p-8 border-2 border-neutral-950 rounded-xl shadow-[4px_4px_0px_#0a0a0a]">
                   <div className="flex items-center gap-3 mb-6">
-                    <span className="w-7 h-7 rounded-none bg-neutral-950 text-white text-xs flex items-center justify-center font-bold border-2 border-neutral-950 shadow-[2px_2px_0px_#525252]">
+                    <span className="w-7 h-7 rounded-xl bg-neutral-950 text-white text-xs flex items-center justify-center font-bold border-2 border-neutral-950 shadow-[2px_2px_0px_#525252]">
                       4
                     </span>
                     <h3 className="font-serif text-lg sm:text-xl uppercase tracking-wider text-neutral-900">
@@ -1584,7 +1536,7 @@ export default function LandingPage() {
                         onChange={(e) => setClientName(e.target.value)}
                         placeholder="Contoh: Krisna Dipa"
                         required
-                        className="w-full px-4 py-3 bg-neutral-50 border-2 border-neutral-950 text-xs text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:border-neutral-900 rounded-none"
+                        className="w-full px-4 py-3 bg-neutral-50 border-2 border-neutral-950 text-xs text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:border-neutral-900 rounded-xl"
                       />
                     </div>
                     <div>
@@ -1597,7 +1549,7 @@ export default function LandingPage() {
                         onChange={(e) => setClientPhone(e.target.value)}
                         placeholder="Contoh: 081234567890"
                         required
-                        className="w-full px-4 py-3 bg-neutral-50 border-2 border-neutral-950 text-xs text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:border-neutral-900 rounded-none"
+                        className="w-full px-4 py-3 bg-neutral-50 border-2 border-neutral-950 text-xs text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:border-neutral-900 rounded-xl"
                       />
                     </div>
                   </div>
@@ -1611,7 +1563,7 @@ export default function LandingPage() {
                       onChange={(e) => setClientNotes(e.target.value)}
                       rows={2}
                       placeholder="Tuliskan jika ada permintaan khusus atau gaya potongan rambut yang diinginkan..."
-                      className="w-full px-4 py-2.5 bg-neutral-50 border-2 border-neutral-950 text-xs text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:border-neutral-900 rounded-none resize-none"
+                      className="w-full px-4 py-2.5 bg-neutral-50 border-2 border-neutral-950 text-xs text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:border-neutral-900 rounded-xl resize-none"
                     />
                   </div>
                 </div>
@@ -1768,9 +1720,9 @@ export default function LandingPage() {
             </p>
           </div>
 
-          <div className="bg-white border-2 border-neutral-950 rounded-none p-6 sm:p-8 shadow-[4px_4px_0px_#0a0a0a]">
+          <div className="bg-white border-2 border-neutral-950 rounded-xl p-6 sm:p-8 shadow-[4px_4px_0px_#0a0a0a]">
             {reviewSubmittedMsg && (
-              <div className="mb-5 p-3.5 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-none text-xs font-bold">
+              <div className="mb-5 p-3.5 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xl text-xs font-bold">
                 {reviewSubmittedMsg}
               </div>
             )}
@@ -1790,7 +1742,7 @@ export default function LandingPage() {
                         capsterId: "",
                       })
                     }
-                    className="w-full px-3 py-2.5 border-2 border-neutral-950 rounded-none text-xs bg-white focus:outline-none focus:border-neutral-900"
+                    className="w-full px-3 py-2.5 border-2 border-neutral-950 rounded-xl text-xs bg-white focus:outline-none focus:border-neutral-900"
                   >
                     <option value="cabang1">Studio 1 — Syeh Quro</option>
                     <option value="cabang2">Studio 2 — Telukjambe</option>
@@ -1805,7 +1757,7 @@ export default function LandingPage() {
                     required
                     value={reviewForm.capsterId}
                     onChange={(e) => setReviewForm({ ...reviewForm, capsterId: e.target.value })}
-                    className="w-full px-3 py-2.5 border-2 border-neutral-950 rounded-none text-xs bg-white focus:outline-none focus:border-neutral-900"
+                    className="w-full px-3 py-2.5 border-2 border-neutral-950 rounded-xl text-xs bg-white focus:outline-none focus:border-neutral-900"
                   >
                     <option value="">-- Pilih Capster --</option>
                     {registeredCapsters
@@ -1830,7 +1782,7 @@ export default function LandingPage() {
                     value={reviewForm.customerName}
                     onChange={(e) => setReviewForm({ ...reviewForm, customerName: e.target.value })}
                     placeholder="Contoh: Mas Krisna"
-                    className="w-full px-3 py-2.5 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                    className="w-full px-3 py-2.5 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                   />
                 </div>
 
@@ -1841,7 +1793,7 @@ export default function LandingPage() {
                   <select
                     value={reviewForm.serviceName}
                     onChange={(e) => setReviewForm({ ...reviewForm, serviceName: e.target.value })}
-                    className="w-full px-3 py-2.5 border-2 border-neutral-950 rounded-none text-xs bg-white focus:outline-none focus:border-neutral-900"
+                    className="w-full px-3 py-2.5 border-2 border-neutral-950 rounded-xl text-xs bg-white focus:outline-none focus:border-neutral-900"
                   >
                     {servicesList.map((s) => (
                       <option key={s.id} value={s.name}>
@@ -1858,7 +1810,7 @@ export default function LandingPage() {
                   <select
                     value={reviewForm.rating}
                     onChange={(e) => setReviewForm({ ...reviewForm, rating: Number(e.target.value) })}
-                    className="w-full px-3 py-2.5 border-2 border-neutral-950 rounded-none text-xs bg-white font-bold focus:outline-none focus:border-neutral-900"
+                    className="w-full px-3 py-2.5 border-2 border-neutral-950 rounded-xl text-xs bg-white font-bold focus:outline-none focus:border-neutral-900"
                   >
                     <option value={5}>5.0 — Sangat Memuaskan</option>
                     <option value={4}>4.0 — Memuaskan</option>
@@ -1879,7 +1831,7 @@ export default function LandingPage() {
                   value={reviewForm.comment}
                   onChange={(e) => setReviewForm({ ...reviewForm, comment: e.target.value })}
                   placeholder="Tuliskan pengalaman Anda tentang kerapian potongan, pelayanan, dan kenyamanan studio..."
-                  className="w-full px-3 py-2.5 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                  className="w-full px-3 py-2.5 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                 />
               </div>
 
@@ -1890,7 +1842,7 @@ export default function LandingPage() {
                 <button
                   type="submit"
                   disabled={registeredCapsters.filter((c) => c.branchId === reviewForm.branchId).length === 0}
-                  className="px-6 py-2.5 bg-neutral-950 hover:bg-neutral-800 text-white border-2 border-neutral-950 shadow-[3px_3px_0px_#525252] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none rounded-none text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+                  className="px-6 py-2.5 bg-neutral-950 hover:bg-neutral-800 text-white border-2 border-neutral-950 shadow-[3px_3px_0px_#525252] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none rounded-xl text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-all"
                 >
                   Kirim Penilaian
                 </button>
@@ -1922,11 +1874,11 @@ export default function LandingPage() {
           </div>
 
           {/* Google Business Rating Summary Card */}
-          <div className="w-full bg-neutral-50/80 border-2 border-neutral-950/90 rounded-none p-6 sm:p-8 mb-10 shadow-[4px_4px_0px_#0a0a0a]">
+          <div className="w-full bg-neutral-50/80 border-2 border-neutral-950/90 rounded-xl p-6 sm:p-8 mb-10 shadow-[4px_4px_0px_#0a0a0a]">
             <div className="flex flex-col md:flex-row items-center justify-between gap-6">
               {/* Rating Left */}
               <div className="flex flex-col sm:flex-row items-center gap-5 text-center sm:text-left">
-                <div className="w-14 h-14 rounded-none bg-white border-2 border-neutral-950 flex items-center justify-center shadow-[4px_4px_0px_#0a0a0a] flex-shrink-0">
+                <div className="w-14 h-14 rounded-xl bg-white border-2 border-neutral-950 flex items-center justify-center shadow-[4px_4px_0px_#0a0a0a] flex-shrink-0">
                   <svg className="w-8 h-8" viewBox="0 0 24 24">
                     <path
                       fill="#4285F4"
@@ -1975,7 +1927,7 @@ export default function LandingPage() {
                   href="https://maps.app.goo.gl/DkHWcr5at7KUSmh56?g_st=ic"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="px-4 py-2.5 bg-white hover:bg-neutral-100 text-neutral-900 text-xs font-semibold rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] transition-all flex items-center gap-2"
+                  className="px-4 py-2.5 bg-white hover:bg-neutral-100 text-neutral-900 text-xs font-semibold rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] transition-all flex items-center gap-2"
                 >
                   <span>Cabang Syeh Quro Maps</span>
                   <span>↗</span>
@@ -1984,7 +1936,7 @@ export default function LandingPage() {
                   href="https://maps.app.goo.gl/iy3XtNkwZYRsdbW76?g_st=ic"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="px-4 py-2.5 bg-white hover:bg-neutral-100 text-neutral-900 text-xs font-semibold rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] transition-all flex items-center gap-2"
+                  className="px-4 py-2.5 bg-white hover:bg-neutral-100 text-neutral-900 text-xs font-semibold rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] transition-all flex items-center gap-2"
                 >
                   <span>Cabang Telukjambe Maps</span>
                   <span>↗</span>
@@ -2034,7 +1986,7 @@ export default function LandingPage() {
               return (
                 <div
                   key={r.id}
-                  className="bg-white border-2 border-neutral-950/90 rounded-none p-5 sm:p-6 shadow-[4px_4px_0px_#0a0a0a] hover:shadow-[4px_4px_0px_#0a0a0a] hover:border-neutral-300 transition-all flex flex-col justify-between group"
+                  className="bg-white border-2 border-neutral-950/90 rounded-xl p-5 sm:p-6 shadow-[4px_4px_0px_#0a0a0a] hover:shadow-[4px_4px_0px_#0a0a0a] hover:border-neutral-300 transition-all flex flex-col justify-between group"
                 >
                   <div>
                     {/* Header: Avatar, Name, Local Guide Badge, Meta */}
@@ -2051,7 +2003,7 @@ export default function LandingPage() {
                               {r.name}
                             </h4>
                             {r.isLocalGuide && (
-                              <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-amber-700 bg-amber-50 border border-amber-200/90 px-1.5 py-0.2 rounded-none">
+                              <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-amber-700 bg-amber-50 border border-amber-200/90 px-1.5 py-0.2 rounded-xl">
                                 <svg
                                   className="w-2.5 h-2.5 fill-amber-500"
                                   viewBox="0 0 24 24"
@@ -2107,7 +2059,7 @@ export default function LandingPage() {
 
                     {/* Optional Service Tag */}
                     {r.service && (
-                      <div className="mt-2.5 inline-flex items-center gap-1 text-[10px] text-neutral-600 bg-neutral-100 px-2 py-0.5 rounded-none">
+                      <div className="mt-2.5 inline-flex items-center gap-1 text-[10px] text-neutral-600 bg-neutral-100 px-2 py-0.5 rounded-xl">
                         <span className="font-semibold text-neutral-700">Layanan:</span>
                         <span>{r.service}</span>
                       </div>
@@ -2193,7 +2145,7 @@ export default function LandingPage() {
               <button
                 type="button"
                 onClick={() => setShowAllReviews(!showAllReviews)}
-                className="px-8 py-3.5 bg-neutral-900 text-white text-xs uppercase tracking-[0.2em] font-semibold hover:bg-neutral-800 active:scale-95 transition-all rounded-none cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+                className="px-8 py-3.5 bg-neutral-900 text-white text-xs uppercase tracking-[0.2em] font-semibold hover:bg-neutral-800 active:scale-95 transition-all rounded-xl cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
               >
                 {showAllReviews
                   ? "Tampilkan Lebih Sedikit ↑"
@@ -2264,7 +2216,7 @@ export default function LandingPage() {
               <button
                 type="button"
                 onClick={scrollToBooking}
-                className="px-6 py-2.5 bg-white text-neutral-950 text-xs uppercase tracking-widest font-bold hover:bg-neutral-200 active:scale-95 transition-all shadow-[3px_3px_0px_#0a0a0a] rounded-none cursor-pointer flex items-center gap-1.5"
+                className="px-6 py-2.5 bg-white text-neutral-950 text-xs uppercase tracking-widest font-bold hover:bg-neutral-200 active:scale-95 transition-all shadow-[3px_3px_0px_#0a0a0a] rounded-xl cursor-pointer flex items-center gap-1.5"
               >
                 <span>BOOK JADWAL</span>
                 <span>↑</span>

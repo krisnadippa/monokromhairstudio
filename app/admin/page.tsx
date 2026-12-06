@@ -144,6 +144,7 @@ export default function AdminDashboardPage() {
     | "reviews"
     | "capsters"
     | "packages"
+    | "customers"
   >("dashboard");
 
   // User & Branch State
@@ -286,6 +287,19 @@ export default function AdminDashboardPage() {
   const [selectedCapsterPos, setSelectedCapsterPos] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<"QRIS" | "Tunai" | "Transfer">("QRIS");
   const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [customerList, setCustomerList] = useState<
+    {
+      id: string;
+      name: string;
+      phone: string;
+      branchId: string;
+      stampsCount: number;
+      totalSpent: number;
+      lastVisitAt: string;
+    }[]
+  >([]);
+  const [customerSearchQuery, setCustomerSearchQuery] = useState("");
   const [posSuccessMsg, setPosSuccessMsg] = useState("");
 
   const POS_ITEMS: PosCartItem[] = [
@@ -595,7 +609,10 @@ export default function AdminDashboardPage() {
     fetch("/api/transactions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(newTrx),
+      body: JSON.stringify({
+        ...newTrx,
+        customerPhone: customerPhone.trim(),
+      }),
     })
       .then(() => refreshWorkspaceFromDb())
       .catch((err) => console.error("Save transaction error:", err));
@@ -606,6 +623,7 @@ export default function AdminDashboardPage() {
     );
     setCart([]);
     setCustomerName("");
+    setCustomerPhone("");
     setAppliedPromo(null);
     setPromoCodeInput("");
     setPromoFeedback({ type: null, text: "" });
@@ -1321,6 +1339,7 @@ export default function AdminDashboardPage() {
       if (Array.isArray(data.kasbon)) setKasbonList(data.kasbon);
       if (Array.isArray(data.reviews)) setReviewList(data.reviews);
       if (Array.isArray(data.capsters)) setRegisteredCapsters(data.capsters);
+      if (Array.isArray(data.customers)) setCustomerList(data.customers);
     } catch (e) {
       console.error("Workspace sync error:", e);
     }
@@ -1441,6 +1460,7 @@ export default function AdminDashboardPage() {
     }).catch(() => {});
     if (newStatus === "Sedang Dilayani" && bookingObj) {
       setCustomerName(bookingObj.customerName);
+      setCustomerPhone(bookingObj.phone && bookingObj.phone !== "-" ? bookingObj.phone : "");
       setSelectedCapsterPos(bookingObj.capsterName);
       setActiveTab("pos");
       showToast(`Customer ${bookingObj.customerName} sedang dilayani! Mengalihkan ke kasir POS...`);
@@ -1864,7 +1884,7 @@ export default function AdminDashboardPage() {
           {/* Studio Brand Header + Collapse Toggle */}
           <div className={`p-4 border-b-2 border-neutral-800 flex items-center ${isSidebarCollapsed ? "lg:justify-center justify-between" : "justify-between"}`}>
             <Link href="/" className={`flex items-center gap-3 ${isSidebarCollapsed ? "lg:hidden" : ""}`}>
-              <div className="w-10 h-10 rounded-none overflow-hidden border-2 border-white relative shadow-[3px_3px_0px_#525252] flex-shrink-0">
+              <div className="w-10 h-10 rounded-xl overflow-hidden border-2 border-white relative shadow-[3px_3px_0px_#525252] flex-shrink-0">
                 <Image
                   src="/images/monokromlogo.jpeg"
                   alt="Monokrom Hair Studio Logo"
@@ -1887,7 +1907,7 @@ export default function AdminDashboardPage() {
               type="button"
               onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
               title={isSidebarCollapsed ? "Perluas Sidebar" : "Kecilkan Sidebar (Ikon Saja)"}
-              className="hidden lg:flex w-8 h-8 items-center justify-center bg-neutral-900 hover:bg-white hover:text-neutral-950 text-white border-2 border-white rounded-none font-bold text-xs cursor-pointer transition-colors"
+              className="hidden lg:flex w-8 h-8 items-center justify-center bg-neutral-900 hover:bg-white hover:text-neutral-950 text-white border-2 border-white rounded-xl font-bold text-xs cursor-pointer transition-colors"
             >
               {isSidebarCollapsed ? (
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1904,7 +1924,7 @@ export default function AdminDashboardPage() {
             <button
               type="button"
               onClick={() => setIsSidebarOpen(false)}
-              className="lg:hidden w-8 h-8 flex items-center justify-center bg-neutral-900 text-white border-2 border-white rounded-none font-bold text-sm cursor-pointer"
+              className="lg:hidden w-8 h-8 flex items-center justify-center bg-neutral-900 text-white border-2 border-white rounded-xl font-bold text-sm cursor-pointer"
             >
               ×
             </button>
@@ -1916,13 +1936,13 @@ export default function AdminDashboardPage() {
               <label className="text-[10px] uppercase tracking-wider font-semibold text-neutral-400 block mb-1.5">
                 FILTER TAMPILAN CABANG:
               </label>
-              <div className="grid grid-cols-3 gap-1 bg-neutral-900 p-1 rounded-none border-2 border-white text-[11px] shadow-[3px_3px_0px_#525252]">
+              <div className="grid grid-cols-3 gap-1 bg-neutral-900 p-1 rounded-xl border-2 border-white text-[11px] shadow-[3px_3px_0px_#525252]">
                 <button
                   type="button"
                   onClick={() => setSelectedBranch("all")}
-                  className={`py-1 rounded-none font-medium transition-all ${
+                  className={`py-1 rounded-xl font-medium transition-all ${
                     selectedBranch === "all"
-                      ? "bg-white text-neutral-950 font-extrabold rounded-none"
+                      ? "bg-white text-neutral-950 font-extrabold rounded-xl"
                       : "text-neutral-400 hover:text-white"
                   }`}
                 >
@@ -1931,7 +1951,7 @@ export default function AdminDashboardPage() {
                 <button
                   type="button"
                   onClick={() => setSelectedBranch("cabang1")}
-                  className={`py-1 rounded-none font-medium transition-all ${
+                  className={`py-1 rounded-xl font-medium transition-all ${
                     selectedBranch === "cabang1"
                       ? "bg-white text-neutral-900 font-bold shadow-[3px_3px_0px_#0a0a0a]"
                       : "text-neutral-400 hover:text-white"
@@ -1942,7 +1962,7 @@ export default function AdminDashboardPage() {
                 <button
                   type="button"
                   onClick={() => setSelectedBranch("cabang2")}
-                  className={`py-1 rounded-none font-medium transition-all ${
+                  className={`py-1 rounded-xl font-medium transition-all ${
                     selectedBranch === "cabang2"
                       ? "bg-white text-neutral-900 font-bold shadow-[3px_3px_0px_#0a0a0a]"
                       : "text-neutral-400 hover:text-white"
@@ -1977,7 +1997,7 @@ export default function AdminDashboardPage() {
                         setActiveTab("payroll");
                         setIsSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                         activeTab === "payroll"
                           ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                           : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -1995,7 +2015,7 @@ export default function AdminDashboardPage() {
                         setActiveTab("kasbon");
                         setIsSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                         activeTab === "kasbon"
                           ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                           : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2025,10 +2045,28 @@ export default function AdminDashboardPage() {
                     <button
                       type="button"
                       onClick={() => {
+                        setActiveTab("customers");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "customers"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>MANAJEMEN CUSTOMER</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
                         setActiveTab("reviews");
                         setIsSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                         activeTab === "reviews"
                           ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                           : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2046,7 +2084,7 @@ export default function AdminDashboardPage() {
                         setActiveTab("attendance");
                         setIsSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                         activeTab === "attendance"
                           ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                           : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2081,7 +2119,7 @@ export default function AdminDashboardPage() {
                       setActiveTab("dashboard");
                       setIsSidebarOpen(false);
                     }}
-                    className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                    className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                       activeTab === "dashboard"
                         ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                         : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2113,7 +2151,7 @@ export default function AdminDashboardPage() {
                         setActiveTab("bookings");
                         setIsSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2" : "justify-between px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2" : "justify-between px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                         activeTab === "bookings"
                           ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                           : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2138,7 +2176,7 @@ export default function AdminDashboardPage() {
                         setActiveTab("pos");
                         setIsSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                         activeTab === "pos"
                           ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                           : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2156,7 +2194,7 @@ export default function AdminDashboardPage() {
                         setActiveTab("transactions");
                         setIsSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                         activeTab === "transactions"
                           ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                           : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2189,7 +2227,7 @@ export default function AdminDashboardPage() {
                         setActiveTab("attendance");
                         setIsSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                         activeTab === "attendance"
                           ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                           : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2207,7 +2245,7 @@ export default function AdminDashboardPage() {
                         setActiveTab("kasbon");
                         setIsSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                         activeTab === "kasbon"
                           ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                           : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2240,7 +2278,7 @@ export default function AdminDashboardPage() {
                         setActiveTab("packages");
                         setIsSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                         activeTab === "packages"
                           ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                           : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2258,7 +2296,7 @@ export default function AdminDashboardPage() {
                         setActiveTab("inventory");
                         setIsSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                         activeTab === "inventory"
                           ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                           : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2290,7 +2328,7 @@ export default function AdminDashboardPage() {
                       setActiveTab("finance");
                       setIsSidebarOpen(false);
                     }}
-                    className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                    className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                       activeTab === "finance"
                         ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                         : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2324,7 +2362,7 @@ export default function AdminDashboardPage() {
                       setActiveTab("dashboard");
                       setIsSidebarOpen(false);
                     }}
-                    className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                    className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                       activeTab === "dashboard"
                         ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                         : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2356,7 +2394,7 @@ export default function AdminDashboardPage() {
                         setActiveTab("bookings");
                         setIsSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2" : "justify-between px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2" : "justify-between px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                         activeTab === "bookings"
                           ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                           : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2381,7 +2419,7 @@ export default function AdminDashboardPage() {
                         setActiveTab("transactions");
                         setIsSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                         activeTab === "transactions"
                           ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                           : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2399,7 +2437,7 @@ export default function AdminDashboardPage() {
                         setActiveTab("inventory");
                         setIsSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                         activeTab === "inventory"
                           ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                           : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2432,7 +2470,7 @@ export default function AdminDashboardPage() {
                         setActiveTab("capsters");
                         setIsSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                         activeTab === "capsters"
                           ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                           : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2450,7 +2488,7 @@ export default function AdminDashboardPage() {
                         setActiveTab("attendance");
                         setIsSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                         activeTab === "attendance"
                           ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                           : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2465,10 +2503,28 @@ export default function AdminDashboardPage() {
                     <button
                       type="button"
                       onClick={() => {
+                        setActiveTab("customers");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "customers"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>MANAJEMEN CUSTOMER</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
                         setActiveTab("reviews");
                         setIsSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                         activeTab === "reviews"
                           ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                           : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2501,7 +2557,7 @@ export default function AdminDashboardPage() {
                         setActiveTab("finance");
                         setIsSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                         activeTab === "finance"
                           ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                           : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2519,7 +2575,7 @@ export default function AdminDashboardPage() {
                         setActiveTab("payroll");
                         setIsSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                         activeTab === "payroll"
                           ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                           : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2537,7 +2593,7 @@ export default function AdminDashboardPage() {
                         setActiveTab("kasbon");
                         setIsSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                         activeTab === "kasbon"
                           ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                           : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2555,7 +2611,7 @@ export default function AdminDashboardPage() {
                         setActiveTab("promos");
                         setIsSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-none text-xs font-bold tracking-wider transition-all text-left ${
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
                         activeTab === "promos"
                           ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
                           : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
@@ -2604,7 +2660,7 @@ export default function AdminDashboardPage() {
           <div className="flex items-center gap-3">
             <button
               onClick={() => setIsSidebarOpen(true)}
-              className="lg:hidden p-2 text-neutral-950 bg-white border-2 border-neutral-950 rounded-none shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none"
+              className="lg:hidden p-2 text-neutral-950 bg-white border-2 border-neutral-950 rounded-xl shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none"
             >
               <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
@@ -2622,7 +2678,83 @@ export default function AdminDashboardPage() {
                 {activeTab === "promos" && "Manajemen Kode Promo & Diskon Voucher"}
                 {activeTab === "capsters" && "Manajemen Akun & ID Capster Resmi"}
                 {activeTab === "packages" && "Manajemen Paket Layanan Studio"}
-                {activeTab === "reviews" && (user.role === "capster" ? "Penilaian & Ulasan Pelanggan Saya" : "Rekapitulasi Penilaian Kinerja Seluruh Capster")}
+                {activeTab === "customers" && (
+            <div className="space-y-6">
+              <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h3 className="font-serif text-base font-bold text-neutral-900">
+                    Manajemen Customer &amp; Kartu Loyalty Otomatis
+                  </h3>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    Setiap transaksi POS dengan nomor telepon otomatis menambah 1 cap kunjungan customer.
+                  </p>
+                </div>
+                <input
+                  type="text"
+                  value={customerSearchQuery}
+                  onChange={(e) => setCustomerSearchQuery(e.target.value)}
+                  placeholder="Cari nama atau no. telepon..."
+                  className="px-3.5 py-2 border-2 border-neutral-950 rounded-xl text-xs w-full sm:w-64 focus:outline-none"
+                />
+              </div>
+
+              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                      <tr>
+                        <th className="p-3.5">Nama Customer</th>
+                        <th className="p-3.5">No. Telepon</th>
+                        <th className="p-3.5">Cabang Terakhir</th>
+                        <th className="p-3.5 text-center">Loyalty Cap (Cukur)</th>
+                        <th className="p-3.5 text-right">Total Belanja</th>
+                        <th className="p-3.5">Kunjungan Terakhir</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y-2 divide-neutral-200 text-neutral-700">
+                      {(() => {
+                        const filtered = customerList.filter((c) => {
+                          if (!customerSearchQuery.trim()) return true;
+                          const q = customerSearchQuery.toLowerCase();
+                          return (
+                            c.name.toLowerCase().includes(q) ||
+                            c.phone.toLowerCase().includes(q)
+                          );
+                        });
+                        if (filtered.length === 0) {
+                          return (
+                            <tr>
+                              <td colSpan={6} className="p-8 text-center text-xs font-semibold text-neutral-500">
+                                Belum ada data customer loyalty. Input nomor telepon di kasir POS untuk mulai mencatat cap otomatis.
+                              </td>
+                            </tr>
+                          );
+                        }
+                        return filtered.map((c) => (
+                          <tr key={c.id} className="hover:bg-neutral-50">
+                            <td className="p-3.5 font-bold text-neutral-900">{c.name}</td>
+                            <td className="p-3.5 font-mono font-semibold text-neutral-800">{c.phone}</td>
+                            <td className="p-3.5">{c.branchId === "cabang1" ? "Syeh Quro" : "Telukjambe"}</td>
+                            <td className="p-3.5 text-center">
+                              <span className="px-2.5 py-1 bg-neutral-950 text-white rounded-xl text-[11px] font-bold">
+                                {c.stampsCount}x Cap
+                              </span>
+                            </td>
+                            <td className="p-3.5 text-right font-bold text-neutral-900 font-serif">
+                              Rp {c.totalSpent.toLocaleString("id-ID")}
+                            </td>
+                            <td className="p-3.5 text-[11px] text-neutral-600">{c.lastVisitAt}</td>
+                          </tr>
+                        ));
+                      })()}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "reviews" && (user.role === "capster" ? "Penilaian & Ulasan Pelanggan Saya" : "Rekapitulasi Penilaian Kinerja Seluruh Capster")}
                 {activeTab === "finance" && "Laporan Keuangan & Omset Cabang"}
                 {activeTab === "attendance" && "Data Presensi & Kehadiran Capster"}
                 {activeTab === "inventory" && "Manajemen Stok Barang & Produk"}
@@ -2644,7 +2776,7 @@ export default function AdminDashboardPage() {
                 {user.role === "super_admin" ? "Super Admin" : user.role === "branch_admin" ? "Admin Cabang" : "Barber Staff"}
               </span>
             </div>
-            <div className="w-9 h-9 rounded-none bg-neutral-950 text-white font-bold text-xs flex items-center justify-center border-2 border-neutral-950 shadow-[2px_2px_0px_#525252]">
+            <div className="w-9 h-9 rounded-xl bg-neutral-950 text-white font-bold text-xs flex items-center justify-center border-2 border-neutral-950 shadow-[2px_2px_0px_#525252]">
               {user.name.charAt(0)}
             </div>
           </div>
@@ -2675,14 +2807,14 @@ export default function AdminDashboardPage() {
                     playOrderChime();
                     showToast("Suara notifikasi diaktifkan!");
                   }}
-                  className="px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-white border-2 border-white rounded-none text-[11px] font-bold uppercase tracking-wider cursor-pointer"
+                  className="px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-white border-2 border-white rounded-xl text-[11px] font-bold uppercase tracking-wider cursor-pointer"
                 >
                   Aktifkan / Tes Suara
                 </button>
                 <button
                   type="button"
                   onClick={() => setActiveTab("bookings")}
-                  className="px-4 py-1.5 bg-amber-400 hover:bg-amber-300 text-neutral-950 border-2 border-white rounded-none text-[11px] font-extrabold uppercase tracking-wider cursor-pointer shadow-[2px_2px_0px_#ffffff]"
+                  className="px-4 py-1.5 bg-amber-400 hover:bg-amber-300 text-neutral-950 border-2 border-white rounded-xl text-[11px] font-extrabold uppercase tracking-wider cursor-pointer shadow-[2px_2px_0px_#ffffff]"
                 >
                   Lihat &amp; ACC Sekarang
                 </button>
@@ -2696,14 +2828,14 @@ export default function AdminDashboardPage() {
             <div className="space-y-6">
               {/* Branch Banner Status for Super Admin */}
               {user.role === "super_admin" && (
-                <div className="p-4 bg-amber-50 border border-amber-200 rounded-none flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-amber-900">
+                <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-amber-900">
                   <div className="flex items-center gap-2">
                     
                     <span>
                       Mode <strong>Super Admin</strong> aktif: Anda memiliki otorisasi penuh untuk memantau omset kedua cabang dan menyetujui pengajuan kasbon.
                     </span>
                   </div>
-                  <span className="text-[11px] bg-amber-100 border border-amber-300 text-amber-800 px-2.5 py-1 rounded-none font-bold">
+                  <span className="text-[11px] bg-amber-100 border border-amber-300 text-amber-800 px-2.5 py-1 rounded-xl font-bold">
                     Akses Multi-Cabang
                   </span>
                 </div>
@@ -2711,7 +2843,7 @@ export default function AdminDashboardPage() {
 
               {/* KPI Stat Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TOTAL OMSET HARI INI
                   </span>
@@ -2724,7 +2856,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     PELANGGAN DILAYANI
                   </span>
@@ -2736,7 +2868,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     CAPSTER BERTUGAS
                   </span>
@@ -2753,7 +2885,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     STATUS KASBON BERJALAN
                   </span>
@@ -2770,28 +2902,28 @@ export default function AdminDashboardPage() {
               {user.role === "super_admin" && selectedBranch === "all" && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   {/* Studio 1 Box */}
-                  <div className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                     <div className="flex items-center justify-between border-b border-neutral-100 pb-4">
                       <div>
                         <span className="text-[10px] uppercase tracking-wider font-bold text-neutral-400">CABANG 1</span>
                         <h3 className="font-serif text-lg font-bold text-neutral-900 mt-0.5">Syeh Quro, Karawang</h3>
                       </div>
-                      <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-none border border-emerald-200">
+                      <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-xl border border-emerald-200">
                         Rp {incomeC1.toLocaleString("id-ID")}
                       </span>
                     </div>
                     <div className="grid grid-cols-3 gap-3 mt-4 text-center">
-                      <div className="p-3 bg-neutral-50 rounded-none">
+                      <div className="p-3 bg-neutral-50 rounded-xl">
                         <span className="text-[10px] text-neutral-500 block">Pelanggan</span>
                         <strong className="text-sm text-neutral-900">{customersC1}</strong>
                       </div>
-                      <div className="p-3 bg-neutral-50 rounded-none">
+                      <div className="p-3 bg-neutral-50 rounded-xl">
                         <span className="text-[10px] text-neutral-500 block">Capster</span>
                         <strong className="text-sm text-neutral-900">
                           {registeredCapsters.filter((c) => c.branchId === "cabang1").length} Orang
                         </strong>
                       </div>
-                      <div className="p-3 bg-neutral-50 rounded-none">
+                      <div className="p-3 bg-neutral-50 rounded-xl">
                         <span className="text-[10px] text-neutral-500 block">Antrean</span>
                         <strong className="text-sm text-neutral-900">
                           {bookings.filter((b) => b.branchId === "cabang1" && (b.status === "Menunggu" || b.status === "Terkonfirmasi" || b.status === "Sedang Dilayani")).length} Aktif
@@ -2801,28 +2933,28 @@ export default function AdminDashboardPage() {
                   </div>
 
                   {/* Studio 2 Box */}
-                  <div className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                     <div className="flex items-center justify-between border-b border-neutral-100 pb-4">
                       <div>
                         <span className="text-[10px] uppercase tracking-wider font-bold text-neutral-400">CABANG 2</span>
                         <h3 className="font-serif text-lg font-bold text-neutral-900 mt-0.5">Telukjambe, Karawang</h3>
                       </div>
-                      <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-none border border-emerald-200">
+                      <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-xl border border-emerald-200">
                         Rp {incomeC2.toLocaleString("id-ID")}
                       </span>
                     </div>
                     <div className="grid grid-cols-3 gap-3 mt-4 text-center">
-                      <div className="p-3 bg-neutral-50 rounded-none">
+                      <div className="p-3 bg-neutral-50 rounded-xl">
                         <span className="text-[10px] text-neutral-500 block">Pelanggan</span>
                         <strong className="text-sm text-neutral-900">{customersC2}</strong>
                       </div>
-                      <div className="p-3 bg-neutral-50 rounded-none">
+                      <div className="p-3 bg-neutral-50 rounded-xl">
                         <span className="text-[10px] text-neutral-500 block">Capster</span>
                         <strong className="text-sm text-neutral-900">
                           {registeredCapsters.filter((c) => c.branchId === "cabang2").length} Orang
                         </strong>
                       </div>
-                      <div className="p-3 bg-neutral-50 rounded-none">
+                      <div className="p-3 bg-neutral-50 rounded-xl">
                         <span className="text-[10px] text-neutral-500 block">Antrean</span>
                         <strong className="text-sm text-neutral-900">
                           {bookings.filter((b) => b.branchId === "cabang2" && (b.status === "Menunggu" || b.status === "Terkonfirmasi" || b.status === "Sedang Dilayani")).length} Aktif
@@ -2834,7 +2966,7 @@ export default function AdminDashboardPage() {
               )}
 
               {/* Live Queue & Quick POS Trigger */}
-              <div className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+              <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                 <div className="flex items-center justify-between mb-4">
                   <div>
                     <h3 className="font-serif text-base font-bold text-neutral-900">Antrean &amp; Sesi Potong Berjalan</h3>
@@ -2844,7 +2976,7 @@ export default function AdminDashboardPage() {
                     <button
                       type="button"
                       onClick={() => setActiveTab("pos")}
-                      className="px-4 py-2 bg-neutral-900 text-white text-xs font-bold rounded-none hover:bg-neutral-800 transition-colors cursor-pointer"
+                      className="px-4 py-2 bg-neutral-900 text-white text-xs font-bold rounded-xl hover:bg-neutral-800 transition-colors cursor-pointer"
                     >
                       + Buka Kasir POS
                     </button>
@@ -2852,7 +2984,7 @@ export default function AdminDashboardPage() {
                 </div>
 
                 {registeredCapsters.filter((c) => (effectiveBranch === "all" ? true : c.branchId === effectiveBranch)).length === 0 ? (
-                  <div className="p-6 text-center bg-neutral-50 border border-dashed border-neutral-200 rounded-none text-xs text-neutral-500">
+                  <div className="p-6 text-center bg-neutral-50 border border-dashed border-neutral-200 rounded-xl text-xs text-neutral-500">
                     Belum ada capster atau antrean sesi potong berjalan saat ini.
                   </div>
                 ) : (
@@ -2866,13 +2998,13 @@ export default function AdminDashboardPage() {
                             b.status === "Sedang Dilayani"
                         );
                         return (
-                          <div key={cap.id} className="p-4 border-2 border-neutral-950 rounded-none border-2 border-neutral-950 bg-white">
+                          <div key={cap.id} className="p-4 border-2 border-neutral-950 rounded-xl border-2 border-neutral-950 bg-white">
                             <div className="flex items-center justify-between text-xs mb-2">
                               <span className="font-bold text-neutral-900">
                                 Kursi {idx + 1} — {cap.name.split(" ")[0]}
                               </span>
                               <span
-                                className={`px-2 py-0.5 rounded-none text-[10px] font-bold ${
+                                className={`px-2 py-0.5 rounded-xl text-[10px] font-bold ${
                                   activeBkg
                                     ? "bg-amber-100 text-amber-800"
                                     : "bg-emerald-100 text-emerald-800"
@@ -2902,7 +3034,7 @@ export default function AdminDashboardPage() {
           {activeTab === "bookings" && (
             <div className="space-y-6">
               {/* Header & Action Bar */}
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                 <div>
                   <div className="flex items-center gap-2">
                     
@@ -2910,7 +3042,7 @@ export default function AdminDashboardPage() {
                       {user.role === "capster" ? "Jadwal Reservasi Pelanggan Saya" : "Jadwal Reservasi & Booking Masuk"}
                     </h3>
                     <span
-                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-none uppercase tracking-wider ${
+                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-xl uppercase tracking-wider ${
                         user.role === "super_admin"
                           ? "bg-amber-100 text-amber-800 border border-amber-200"
                           : "bg-blue-100 text-blue-800 border border-blue-200"
@@ -2930,11 +3062,11 @@ export default function AdminDashboardPage() {
 
                 <div className="flex items-center gap-2">
                   {user.role === "capster" && (
-                    <div className="flex bg-neutral-100 p-1 rounded-none border-2 border-neutral-950 text-xs font-bold">
+                    <div className="flex bg-neutral-100 p-1 rounded-xl border-2 border-neutral-950 text-xs font-bold">
                       <button
                         type="button"
                         onClick={() => setCapsterBookingViewMode("my")}
-                        className={`px-3 py-1.5 rounded-none transition-all cursor-pointer ${
+                        className={`px-3 py-1.5 rounded-xl transition-all cursor-pointer ${
                           capsterBookingViewMode === "my"
                             ? "bg-neutral-900 text-white shadow-[3px_3px_0px_#0a0a0a]"
                             : "text-neutral-600 hover:text-neutral-900"
@@ -2945,7 +3077,7 @@ export default function AdminDashboardPage() {
                       <button
                         type="button"
                         onClick={() => setCapsterBookingViewMode("all")}
-                        className={`px-3 py-1.5 rounded-none transition-all cursor-pointer ${
+                        className={`px-3 py-1.5 rounded-xl transition-all cursor-pointer ${
                           capsterBookingViewMode === "all"
                             ? "bg-neutral-900 text-white shadow-[3px_3px_0px_#0a0a0a]"
                             : "text-neutral-600 hover:text-neutral-900"
@@ -2959,7 +3091,7 @@ export default function AdminDashboardPage() {
                   <button
                     type="button"
                     onClick={() => setIsAddBookingOpen(true)}
-                    className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all flex items-center gap-2 shadow-[3px_3px_0px_#0a0a0a] cursor-pointer"
+                    className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all flex items-center gap-2 shadow-[3px_3px_0px_#0a0a0a] cursor-pointer"
                   >
                     <span>+ Tambah Booking Manual</span>
                   </button>
@@ -2968,7 +3100,7 @@ export default function AdminDashboardPage() {
 
               {/* Anti-Clash Warning Bar if there is collision */}
               {filteredBookings.some((b) => isSlotClashing(b)) && (
-                <div className="p-4 bg-amber-50 border-2 border-amber-400 text-amber-950 rounded-none text-xs flex items-center justify-between gap-3 shadow-[3px_3px_0px_#0a0a0a]">
+                <div className="p-4 bg-amber-50 border-2 border-amber-400 text-amber-950 rounded-xl text-xs flex items-center justify-between gap-3 shadow-[3px_3px_0px_#0a0a0a]">
                   <div className="flex items-center gap-2.5">
                     
                     <div>
@@ -2978,7 +3110,7 @@ export default function AdminDashboardPage() {
                       </span>
                     </div>
                   </div>
-                  <span className="px-2.5 py-1 bg-amber-200 text-amber-900 rounded-none font-bold text-[10px] uppercase">
+                  <span className="px-2.5 py-1 bg-amber-200 text-amber-900 rounded-xl font-bold text-[10px] uppercase">
                     Periksa Jadwal
                   </span>
                 </div>
@@ -2986,7 +3118,7 @@ export default function AdminDashboardPage() {
 
               {/* KPI Metrics for Bookings */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TOTAL RESERVASI HARI INI
                   </span>
@@ -2998,7 +3130,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-amber-600 block">
                     MENUNGGU KONFIRMASI
                   </span>
@@ -3010,7 +3142,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-emerald-600 block">
                     TERKONFIRMASI (SIAP DATANG)
                   </span>
@@ -3022,7 +3154,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-blue-600 block">
                     SEDANG DICUKUR / DILAYANI
                   </span>
@@ -3036,7 +3168,7 @@ export default function AdminDashboardPage() {
               </div>
 
               {/* Time Slots Visualization / Anti-Bertumpuk Grid */}
-              <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+              <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                 <div className="flex items-center justify-between pb-3 border-b border-neutral-100 mb-3">
                   <div>
                     <h4 className="font-serif text-sm font-bold text-neutral-900">
@@ -3046,7 +3178,7 @@ export default function AdminDashboardPage() {
                       Visualisasi pembagian waktu sesi potong hari ini (10:00 - 20:00 WIB)
                     </p>
                   </div>
-                  <span className="text-[11px] bg-neutral-100 px-2 py-1 rounded-none text-neutral-600 font-semibold">
+                  <span className="text-[11px] bg-neutral-100 px-2 py-1 rounded-xl text-neutral-600 font-semibold">
                     Kapasitas: 3 Kursi per Cabang
                   </span>
                 </div>
@@ -3073,7 +3205,7 @@ export default function AdminDashboardPage() {
                     return (
                       <div
                         key={slot}
-                        className={`p-2.5 rounded-none border text-center transition-all ${
+                        className={`p-2.5 rounded-xl border text-center transition-all ${
                           isClash
                             ? "bg-rose-50 border-rose-300 text-rose-900"
                             : isBusy
@@ -3104,7 +3236,7 @@ export default function AdminDashboardPage() {
               </div>
 
               {/* Filter & Search Bar */}
-              <div className="bg-white p-4 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] space-y-3">
+              <div className="bg-white p-4 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] space-y-3">
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
                   {/* Search Input */}
                   <div className="relative flex-1">
@@ -3116,7 +3248,7 @@ export default function AdminDashboardPage() {
                       value={bookingSearchQuery}
                       onChange={(e) => setBookingSearchQuery(e.target.value)}
                       placeholder="Cari nama customer, no WhatsApp, layanan, atau capster..."
-                      className="w-full pl-9 pr-4 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 transition-all bg-neutral-50/50"
+                      className="w-full pl-9 pr-4 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 transition-all bg-neutral-50/50"
                     />
                     {bookingSearchQuery && (
                       <button
@@ -3139,7 +3271,7 @@ export default function AdminDashboardPage() {
                           key={st}
                           type="button"
                           onClick={() => setBookingFilterStatus(st)}
-                          className={`px-3 py-1.5 rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer flex-shrink-0 ${
+                          className={`px-3 py-1.5 rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer flex-shrink-0 ${
                             bookingFilterStatus === st
                               ? "bg-neutral-900 text-white shadow-[3px_3px_0px_#0a0a0a]"
                               : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
@@ -3161,7 +3293,7 @@ export default function AdminDashboardPage() {
                     <button
                       type="button"
                       onClick={() => setSelectedBranch("all")}
-                      className={`px-2.5 py-1 rounded-none text-xs font-bold transition-all cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         selectedBranch === "all"
                           ? "bg-amber-400 text-neutral-950 font-bold shadow-[2px_2px_0px_#0a0a0a]"
                           : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
@@ -3172,7 +3304,7 @@ export default function AdminDashboardPage() {
                     <button
                       type="button"
                       onClick={() => setSelectedBranch("cabang1")}
-                      className={`px-2.5 py-1 rounded-none text-xs font-bold transition-all cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         selectedBranch === "cabang1"
                           ? "bg-amber-400 text-neutral-950 font-bold shadow-[2px_2px_0px_#0a0a0a]"
                           : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
@@ -3183,7 +3315,7 @@ export default function AdminDashboardPage() {
                     <button
                       type="button"
                       onClick={() => setSelectedBranch("cabang2")}
-                      className={`px-2.5 py-1 rounded-none text-xs font-bold transition-all cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         selectedBranch === "cabang2"
                           ? "bg-amber-400 text-neutral-950 font-bold shadow-[2px_2px_0px_#0a0a0a]"
                           : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
@@ -3196,7 +3328,7 @@ export default function AdminDashboardPage() {
               </div>
 
               {/* Bookings Table */}
-              <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
                 <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
                   <div>
                     <h4 className="font-serif text-sm font-bold text-neutral-900">
@@ -3254,7 +3386,7 @@ export default function AdminDashboardPage() {
                               </td>
                               <td className="p-3.5 whitespace-nowrap">
                                 <span
-                                  className={`px-2.5 py-0.5 rounded-none border border-neutral-950 text-[10px] font-bold uppercase ${
+                                  className={`px-2.5 py-0.5 rounded-xl border border-neutral-950 text-[10px] font-bold uppercase ${
                                     bkg.status === "Terkonfirmasi"
                                       ? "bg-emerald-100 text-emerald-900"
                                       : bkg.status === "Menunggu"
@@ -3274,7 +3406,7 @@ export default function AdminDashboardPage() {
                                   <button
                                     type="button"
                                     onClick={() => setSelectedBookingDetail(bkg)}
-                                    className="px-2.5 py-1 bg-white hover:bg-neutral-100 text-neutral-950 border-2 border-neutral-950 rounded-none text-[10px] font-extrabold uppercase cursor-pointer shadow-[2px_2px_0px_#0a0a0a]"
+                                    className="px-2.5 py-1 bg-white hover:bg-neutral-100 text-neutral-950 border-2 border-neutral-950 rounded-xl text-[10px] font-extrabold uppercase cursor-pointer shadow-[2px_2px_0px_#0a0a0a]"
                                   >
                                     Detail
                                   </button>
@@ -3283,7 +3415,7 @@ export default function AdminDashboardPage() {
                                     <button
                                       type="button"
                                       onClick={() => updateBookingStatus(bkg.id, "Terkonfirmasi")}
-                                      className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white border-2 border-neutral-950 rounded-none text-[10px] font-extrabold uppercase cursor-pointer shadow-[2px_2px_0px_#0a0a0a]"
+                                      className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white border-2 border-neutral-950 rounded-xl text-[10px] font-extrabold uppercase cursor-pointer shadow-[2px_2px_0px_#0a0a0a]"
                                     >
                                       ACC
                                     </button>
@@ -3293,7 +3425,7 @@ export default function AdminDashboardPage() {
                                     <button
                                       type="button"
                                       onClick={() => updateBookingStatus(bkg.id, "Sedang Dilayani", bkg)}
-                                      className="px-2.5 py-1 bg-neutral-950 hover:bg-neutral-800 text-white border-2 border-neutral-950 rounded-none text-[10px] font-extrabold uppercase cursor-pointer shadow-[2px_2px_0px_#525252]"
+                                      className="px-2.5 py-1 bg-neutral-950 hover:bg-neutral-800 text-white border-2 border-neutral-950 rounded-xl text-[10px] font-extrabold uppercase cursor-pointer shadow-[2px_2px_0px_#525252]"
                                     >
                                       Layani
                                     </button>
@@ -3303,7 +3435,7 @@ export default function AdminDashboardPage() {
                                     <button
                                       type="button"
                                       onClick={() => updateBookingStatus(bkg.id, "Selesai")}
-                                      className="px-2.5 py-1 bg-neutral-950 hover:bg-neutral-800 text-white border-2 border-neutral-950 rounded-none text-[10px] font-extrabold uppercase cursor-pointer"
+                                      className="px-2.5 py-1 bg-neutral-950 hover:bg-neutral-800 text-white border-2 border-neutral-950 rounded-xl text-[10px] font-extrabold uppercase cursor-pointer"
                                     >
                                       Selesai
                                     </button>
@@ -3325,20 +3457,20 @@ export default function AdminDashboardPage() {
               {/* Left Catalogue (8 Cols) */}
               <div className="lg:col-span-8 space-y-6">
                 {posSuccessMsg && (
-                  <div className="p-4 bg-emerald-50 border border-emerald-300 text-emerald-800 rounded-none text-xs font-bold flex items-center justify-between">
+                  <div className="p-4 bg-emerald-50 border border-emerald-300 text-emerald-800 rounded-xl text-xs font-bold flex items-center justify-between">
                     <span> {posSuccessMsg}</span>
                     <button onClick={() => setPosSuccessMsg("")} className="text-emerald-950"></button>
                   </div>
                 )}
 
                 {/* Services Section */}
-                <div className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <h3 className="font-serif text-base font-bold text-neutral-900 mb-4">
                     Katalog Layanan Potong &amp; Perawatan
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     {packageList.filter((srv) => !srv.id.startsWith("ADD-") && srv.duration.toLowerCase() !== "add-on").length === 0 ? (
-                      <div className="sm:col-span-3 p-6 text-center bg-neutral-50 border border-dashed border-neutral-200 rounded-none text-xs text-neutral-500">
+                      <div className="sm:col-span-3 p-6 text-center bg-neutral-50 border border-dashed border-neutral-200 rounded-xl text-xs text-neutral-500">
                         Belum ada paket layanan. Tambahkan paket di menu Manajemen Paket agar tampil di POS.
                       </div>
                     ) : (
@@ -3356,7 +3488,7 @@ export default function AdminDashboardPage() {
                                 type: "service",
                               })
                             }
-                            className="p-3.5 border-2 border-neutral-950 rounded-none text-left hover:border-neutral-900 hover:bg-neutral-50 transition-all cursor-pointer flex flex-col justify-between group"
+                            className="p-3.5 border-2 border-neutral-950 rounded-xl text-left hover:border-neutral-900 hover:bg-neutral-50 transition-all cursor-pointer flex flex-col justify-between group"
                           >
                             <span className="text-xs font-semibold text-neutral-900 group-hover:text-black">
                               {srv.name}
@@ -3375,7 +3507,7 @@ export default function AdminDashboardPage() {
 
                 {/* Add-On Services Section (Khusus Layanan Starts From) */}
                 {packageList.some((srv) => srv.id.startsWith("ADD-") || srv.duration.toLowerCase() === "add-on") && (
-                  <div className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                     <div className="flex items-center justify-between mb-4">
                       <div>
                         <h3 className="font-serif text-base font-bold text-neutral-900">
@@ -3385,7 +3517,7 @@ export default function AdminDashboardPage() {
                           Tambahan biaya untuk layanan Hair Coloring, Highlights, Bleaching, Cornrow, &amp; Braid Box.
                         </p>
                       </div>
-                      <span className="px-2.5 py-0.5 bg-amber-100 text-amber-900 border border-amber-200 rounded-none text-[10px] font-bold uppercase tracking-wider">
+                      <span className="px-2.5 py-0.5 bg-amber-100 text-amber-900 border border-amber-200 rounded-xl text-[10px] font-bold uppercase tracking-wider">
                         Add-On
                       </span>
                     </div>
@@ -3404,7 +3536,7 @@ export default function AdminDashboardPage() {
                                 type: "service",
                               })
                             }
-                            className="p-3.5 border border-amber-200 bg-amber-50/30 rounded-none text-left hover:border-neutral-900 hover:bg-amber-50 transition-all cursor-pointer flex flex-col justify-between group"
+                            className="p-3.5 border border-amber-200 bg-amber-50/30 rounded-xl text-left hover:border-neutral-900 hover:bg-amber-50 transition-all cursor-pointer flex flex-col justify-between group"
                           >
                             <span className="text-xs font-semibold text-neutral-900 group-hover:text-black">
                               {addon.name}
@@ -3422,13 +3554,13 @@ export default function AdminDashboardPage() {
                 )}
 
                 {/* Products Section */}
-                <div className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <h3 className="font-serif text-base font-bold text-neutral-900 mb-4">
                     Katalog Produk Styling &amp; Retail
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     {filteredStock.filter((s) => s.stock > 0).length === 0 ? (
-                      <div className="sm:col-span-3 p-6 text-center bg-neutral-50 border border-dashed border-neutral-200 rounded-none text-xs text-neutral-500">
+                      <div className="sm:col-span-3 p-6 text-center bg-neutral-50 border border-dashed border-neutral-200 rounded-xl text-xs text-neutral-500">
                         Belum ada produk dengan stok tersedia. Tambahkan barang di menu Stok Barang.
                       </div>
                     ) : (
@@ -3446,7 +3578,7 @@ export default function AdminDashboardPage() {
                                 type: "product",
                               })
                             }
-                            className="p-3.5 border-2 border-neutral-950 rounded-none text-left hover:border-neutral-900 hover:bg-neutral-50 transition-all cursor-pointer flex flex-col justify-between group"
+                            className="p-3.5 border-2 border-neutral-950 rounded-xl text-left hover:border-neutral-900 hover:bg-neutral-50 transition-all cursor-pointer flex flex-col justify-between group"
                           >
                             <div>
                               <span className="text-xs font-semibold text-neutral-900 group-hover:text-black block">
@@ -3470,10 +3602,10 @@ export default function AdminDashboardPage() {
               </div>
 
               {/* Right Order Bill / Cart (4 Cols) */}
-              <div className="lg:col-span-4 bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] sticky top-20">
+              <div className="lg:col-span-4 bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] sticky top-20">
                 <div className="flex items-center justify-between pb-3 border-b border-neutral-200">
                   <h3 className="font-serif text-base font-bold text-neutral-900">Nota Transaksi</h3>
-                  <span className="text-[11px] bg-neutral-100 text-neutral-600 px-2 py-0.5 rounded-none font-bold">
+                  <span className="text-[11px] bg-neutral-100 text-neutral-600 px-2 py-0.5 rounded-xl font-bold">
                     {cart.length} Item
                   </span>
                 </div>
@@ -3489,8 +3621,45 @@ export default function AdminDashboardPage() {
                       value={customerName}
                       onChange={(e) => setCustomerName(e.target.value)}
                       placeholder="Contoh: Mas Krisna"
-                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                     />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                      No. Telepon / WhatsApp (Loyalty):
+                    </label>
+                    <input
+                      type="tel"
+                      value={customerPhone}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCustomerPhone(val);
+                        const clean = val.replace(/\D/g, "");
+                        if (clean.length >= 8) {
+                          const found = customerList.find((c) => c.phone.replace(/\D/g, "") === clean);
+                          if (found && !customerName.trim()) {
+                            setCustomerName(found.name);
+                          }
+                        }
+                      }}
+                      placeholder="Contoh: 081234567890"
+                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
+                    />
+                    {customerPhone.replace(/\D/g, "").length >= 6 && (() => {
+                      const clean = customerPhone.replace(/\D/g, "");
+                      const matched = customerList.find((c) => c.phone.replace(/\D/g, "") === clean);
+                      return matched ? (
+                        <div className="mt-1.5 px-2.5 py-1.5 bg-emerald-50 border border-emerald-300 rounded-xl text-[11px] font-bold text-emerald-800 flex items-center justify-between">
+                          <span>Member: {matched.name}</span>
+                          <span>Sudah Cukur {matched.stampsCount}x (Cap Otomatis)</span>
+                        </div>
+                      ) : (
+                        <div className="mt-1.5 px-2.5 py-1.5 bg-neutral-100 border border-neutral-300 rounded-xl text-[11px] text-neutral-600">
+                          Nomor baru — otomatis tercatat di Manajemen Customer &amp; dapat 1 cap saat bayar.
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div>
@@ -3500,7 +3669,7 @@ export default function AdminDashboardPage() {
                     <select
                       value={selectedCapsterPos}
                       onChange={(e) => setSelectedCapsterPos(e.target.value)}
-                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
                     >
                       <option value="">-- Pilih Capster --</option>
                       {registeredCapsters.map((c) => (
@@ -3530,12 +3699,12 @@ export default function AdminDashboardPage() {
                     ).map(({ item, qty, firstIdx }) => (
                       <div
                         key={item.id}
-                        className="flex items-center justify-between gap-2 text-xs py-2 px-2.5 bg-neutral-50 border border-neutral-100 rounded-none"
+                        className="flex items-center justify-between gap-2 text-xs py-2 px-2.5 bg-neutral-50 border border-neutral-100 rounded-xl"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <span className="font-bold text-neutral-900 truncate">{item.name}</span>
-                            <span className="px-1.5 py-0.5 bg-neutral-200 text-neutral-700 rounded-none text-[9px] font-bold uppercase">
+                            <span className="px-1.5 py-0.5 bg-neutral-200 text-neutral-700 rounded-xl text-[9px] font-bold uppercase">
                               {item.type === "service" ? "Jasa" : "Produk"}
                             </span>
                           </div>
@@ -3551,7 +3720,7 @@ export default function AdminDashboardPage() {
                           <button
                             type="button"
                             onClick={() => removeFromCart(firstIdx)}
-                            className="w-6 h-6 rounded-none bg-white border-2 border-neutral-950 text-neutral-700 hover:bg-neutral-100 font-bold flex items-center justify-center cursor-pointer"
+                            className="w-6 h-6 rounded-xl bg-white border-2 border-neutral-950 text-neutral-700 hover:bg-neutral-100 font-bold flex items-center justify-center cursor-pointer"
                             title="Kurangi 1"
                           >
                             -
@@ -3562,7 +3731,7 @@ export default function AdminDashboardPage() {
                           <button
                             type="button"
                             onClick={() => addToCart(item)}
-                            className="w-6 h-6 rounded-none bg-white border-2 border-neutral-950 text-neutral-700 hover:bg-neutral-100 font-bold flex items-center justify-center cursor-pointer"
+                            className="w-6 h-6 rounded-xl bg-white border-2 border-neutral-950 text-neutral-700 hover:bg-neutral-100 font-bold flex items-center justify-center cursor-pointer"
                             title="Tambah 1"
                           >
                             +
@@ -3570,7 +3739,7 @@ export default function AdminDashboardPage() {
                           <button
                             type="button"
                             onClick={() => setCart((prev) => prev.filter((c) => c.id !== item.id))}
-                            className="w-6 h-6 rounded-none bg-rose-50 text-rose-600 hover:bg-rose-100 font-bold flex items-center justify-center ml-1 cursor-pointer"
+                            className="w-6 h-6 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 font-bold flex items-center justify-center ml-1 cursor-pointer"
                             title="Hapus item"
                           >
                             ×
@@ -3592,13 +3761,13 @@ export default function AdminDashboardPage() {
                       value={promoCodeInput}
                       onChange={(e) => setPromoCodeInput(e.target.value.toUpperCase())}
                       placeholder="Contoh: MONOHEMAT / PROMO35K"
-                      className="flex-1 px-2.5 py-1.5 border-2 border-neutral-950 rounded-none text-xs font-mono font-bold uppercase focus:outline-none focus:border-neutral-900"
+                      className="flex-1 px-2.5 py-1.5 border-2 border-neutral-950 rounded-xl text-xs font-mono font-bold uppercase focus:outline-none focus:border-neutral-900"
                     />
                     {appliedPromo ? (
                       <button
                         type="button"
                         onClick={handleRemovePromo}
-                        className="px-2.5 py-1.5 bg-rose-100 text-rose-700 hover:bg-rose-200 rounded-none text-xs font-bold transition-all cursor-pointer"
+                        className="px-2.5 py-1.5 bg-rose-100 text-rose-700 hover:bg-rose-200 rounded-xl text-xs font-bold transition-all cursor-pointer"
                       >
                         Batal
                       </button>
@@ -3606,7 +3775,7 @@ export default function AdminDashboardPage() {
                       <button
                         type="button"
                         onClick={handleApplyPromo}
-                        className="px-3 py-1.5 bg-neutral-900 text-white hover:bg-neutral-800 rounded-none text-xs font-bold transition-all cursor-pointer"
+                        className="px-3 py-1.5 bg-neutral-900 text-white hover:bg-neutral-800 rounded-xl text-xs font-bold transition-all cursor-pointer"
                       >
                         Terapkan
                       </button>
@@ -3626,7 +3795,7 @@ export default function AdminDashboardPage() {
                   )}
 
                   {appliedPromo && (
-                    <div className="mt-2 p-2 bg-emerald-50 border border-emerald-200 rounded-none text-[11px] text-emerald-900 flex items-center justify-between">
+                    <div className="mt-2 p-2 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] text-emerald-900 flex items-center justify-between">
                       <div>
                         <strong className="block font-mono">{appliedPromo.code}</strong>
                         <span className="text-[10px] text-emerald-700">{appliedPromo.title}</span>
@@ -3666,7 +3835,7 @@ export default function AdminDashboardPage() {
                         key={m}
                         type="button"
                         onClick={() => setPaymentMethod(m)}
-                        className={`py-1.5 text-xs font-bold rounded-none border transition-all ${
+                        className={`py-1.5 text-xs font-bold rounded-xl border transition-all ${
                           paymentMethod === m
                             ? "bg-neutral-900 text-white border-neutral-900"
                             : "bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-neutral-100"
@@ -3681,7 +3850,7 @@ export default function AdminDashboardPage() {
                     type="button"
                     onClick={processTransaction}
                     disabled={cart.length === 0}
-                    className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold uppercase tracking-wider rounded-none transition-all shadow-[4px_4px_0px_#0a0a0a] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                    className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold uppercase tracking-wider rounded-xl transition-all shadow-[4px_4px_0px_#0a0a0a] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                   >
                     Selesaikan Transaksi &amp; Cetak
                   </button>
@@ -3696,7 +3865,7 @@ export default function AdminDashboardPage() {
           {activeTab === "transactions" && (
             <div className="space-y-6">
               {/* Branch & Mode Header Notice */}
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                 <div>
                   <div className="flex items-center gap-2">
                     
@@ -3704,7 +3873,7 @@ export default function AdminDashboardPage() {
                       Riwayat Transaksi &amp; Kasir
                     </h3>
                     <span
-                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-none uppercase tracking-wider ${
+                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-xl uppercase tracking-wider ${
                         user.role === "super_admin"
                           ? "bg-amber-100 text-amber-800 border border-amber-200"
                           : "bg-blue-100 text-blue-800 border border-blue-200"
@@ -3724,7 +3893,7 @@ export default function AdminDashboardPage() {
                   <button
                     type="button"
                     onClick={() => setActiveTab("pos")}
-                    className="px-3.5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all flex items-center gap-2 shadow-[3px_3px_0px_#0a0a0a] cursor-pointer"
+                    className="px-3.5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all flex items-center gap-2 shadow-[3px_3px_0px_#0a0a0a] cursor-pointer"
                   >
                     <span>+ Transaksi Baru (POS)</span>
                   </button>
@@ -3753,7 +3922,7 @@ export default function AdminDashboardPage() {
                       link.click();
                       document.body.removeChild(link);
                     }}
-                    className="px-3 py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none border-2 border-neutral-950 transition-all flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none border-2 border-neutral-950 transition-all flex items-center gap-1.5 cursor-pointer"
                   >
                     <span>Ekspor CSV</span>
                   </button>
@@ -3762,7 +3931,7 @@ export default function AdminDashboardPage() {
 
               {/* KPI Cards for Transactions */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TOTAL TRANSAKSI
                   </span>
@@ -3774,7 +3943,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TOTAL OMSET TRANSAKSI
                   </span>
@@ -3786,7 +3955,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TRANSAKSI NON-TUNAI (QRIS &amp; TF)
                   </span>
@@ -3801,7 +3970,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TRANSAKSI TUNAI (CASH)
                   </span>
@@ -3818,7 +3987,7 @@ export default function AdminDashboardPage() {
               </div>
 
               {/* Filter & Search Bar */}
-              <div className="bg-white p-4 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] space-y-3">
+              <div className="bg-white p-4 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] space-y-3">
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
                   {/* Search Input */}
                   <div className="relative flex-1">
@@ -3830,7 +3999,7 @@ export default function AdminDashboardPage() {
                       value={trxSearchQuery}
                       onChange={(e) => setTrxSearchQuery(e.target.value)}
                       placeholder="Cari nomor invoice, nama pelanggan, capster, atau layanan..."
-                      className="w-full pl-9 pr-4 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 transition-all bg-neutral-50/50"
+                      className="w-full pl-9 pr-4 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 transition-all bg-neutral-50/50"
                     />
                     {trxSearchQuery && (
                       <button
@@ -3852,7 +4021,7 @@ export default function AdminDashboardPage() {
                         key={m}
                         type="button"
                         onClick={() => setTrxPaymentFilter(m)}
-                        className={`px-3 py-1.5 rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer flex-shrink-0 ${
+                        className={`px-3 py-1.5 rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer flex-shrink-0 ${
                           trxPaymentFilter === m
                             ? "bg-neutral-900 text-white shadow-[3px_3px_0px_#0a0a0a]"
                             : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
@@ -3873,7 +4042,7 @@ export default function AdminDashboardPage() {
                     <button
                       type="button"
                       onClick={() => setSelectedBranch("all")}
-                      className={`px-2.5 py-1 rounded-none text-xs font-bold transition-all cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         selectedBranch === "all"
                           ? "bg-amber-400 text-neutral-950 font-bold shadow-[2px_2px_0px_#0a0a0a]"
                           : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
@@ -3884,7 +4053,7 @@ export default function AdminDashboardPage() {
                     <button
                       type="button"
                       onClick={() => setSelectedBranch("cabang1")}
-                      className={`px-2.5 py-1 rounded-none text-xs font-bold transition-all cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         selectedBranch === "cabang1"
                           ? "bg-amber-400 text-neutral-950 font-bold shadow-[2px_2px_0px_#0a0a0a]"
                           : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
@@ -3895,7 +4064,7 @@ export default function AdminDashboardPage() {
                     <button
                       type="button"
                       onClick={() => setSelectedBranch("cabang2")}
-                      className={`px-2.5 py-1 rounded-none text-xs font-bold transition-all cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         selectedBranch === "cabang2"
                           ? "bg-amber-400 text-neutral-950 font-bold shadow-[2px_2px_0px_#0a0a0a]"
                           : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
@@ -3908,7 +4077,7 @@ export default function AdminDashboardPage() {
               </div>
 
               {/* Transactions Data Table */}
-              <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
                 <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
                   <div>
                     <h4 className="font-serif text-sm font-bold text-neutral-900">
@@ -3954,7 +4123,7 @@ export default function AdminDashboardPage() {
                             </td>
                             <td className="p-3.5 whitespace-nowrap">
                               <span
-                                className={`px-2 py-0.5 rounded-none text-[10px] font-bold ${
+                                className={`px-2 py-0.5 rounded-xl text-[10px] font-bold ${
                                   trx.branchId === "cabang1"
                                     ? "bg-amber-100 text-amber-900 border border-amber-200"
                                     : "bg-indigo-100 text-indigo-900 border border-indigo-200"
@@ -3974,7 +4143,7 @@ export default function AdminDashboardPage() {
                                 {trx.items.map((item, idx) => (
                                   <span
                                     key={idx}
-                                    className="px-2 py-0.5 bg-neutral-100 text-neutral-800 rounded-none text-[10px] font-medium"
+                                    className="px-2 py-0.5 bg-neutral-100 text-neutral-800 rounded-xl text-[10px] font-medium"
                                   >
                                     {item.name}
                                   </span>
@@ -3983,7 +4152,7 @@ export default function AdminDashboardPage() {
                             </td>
                             <td className="p-3.5 whitespace-nowrap">
                               <span
-                                className={`px-2 py-0.5 rounded-none text-[10px] font-bold ${
+                                className={`px-2 py-0.5 rounded-xl text-[10px] font-bold ${
                                   trx.paymentMethod === "QRIS"
                                     ? "bg-blue-50 text-blue-700 border border-blue-200"
                                     : trx.paymentMethod === "Tunai"
@@ -4007,7 +4176,7 @@ export default function AdminDashboardPage() {
                               <button
                                 type="button"
                                 onClick={() => setSelectedReceipt(trx)}
-                                className="px-2.5 py-1 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none text-[11px] font-bold transition-all cursor-pointer shadow-[2px_2px_0px_#0a0a0a]"
+                                className="px-2.5 py-1 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-[11px] font-bold transition-all cursor-pointer shadow-[2px_2px_0px_#0a0a0a]"
                               >
                                 Struk
                               </button>
@@ -4028,7 +4197,7 @@ export default function AdminDashboardPage() {
           {activeTab === "finance" && (
             <div className="space-y-6">
               {/* Period Filter Bar (Harian / Mingguan / Bulanan) */}
-              <div className="bg-white p-4 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="bg-white p-4 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 mr-1">
                     PERIODE LAPORAN:
@@ -4044,7 +4213,7 @@ export default function AdminDashboardPage() {
                       key={mode.id}
                       type="button"
                       onClick={() => setFinancePeriodMode(mode.id)}
-                      className={`px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider rounded-none border-2 border-neutral-950 transition-all cursor-pointer ${
+                      className={`px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider rounded-xl border-2 border-neutral-950 transition-all cursor-pointer ${
                         financePeriodMode === mode.id
                           ? "bg-neutral-950 text-white shadow-none translate-x-[1px] translate-y-[1px]"
                           : "bg-white text-neutral-950 hover:bg-neutral-100 shadow-[2px_2px_0px_#0a0a0a]"
@@ -4065,7 +4234,7 @@ export default function AdminDashboardPage() {
                         type="date"
                         value={financeSelectedDate}
                         onChange={(e) => e.target.value && setFinanceSelectedDate(e.target.value)}
-                        className="px-3 py-1.5 bg-neutral-50 border-2 border-neutral-950 rounded-none text-xs font-bold text-neutral-950 focus:outline-none"
+                        className="px-3 py-1.5 bg-neutral-50 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-950 focus:outline-none"
                       />
                     </div>
                   )}
@@ -4079,7 +4248,7 @@ export default function AdminDashboardPage() {
                         type="date"
                         value={financeSelectedDate}
                         onChange={(e) => e.target.value && setFinanceSelectedDate(e.target.value)}
-                        className="px-3 py-1.5 bg-neutral-50 border-2 border-neutral-950 rounded-none text-xs font-bold text-neutral-950 focus:outline-none"
+                        className="px-3 py-1.5 bg-neutral-50 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-950 focus:outline-none"
                       />
                     </div>
                   )}
@@ -4089,7 +4258,7 @@ export default function AdminDashboardPage() {
                       <select
                         value={financeSelectedMonth}
                         onChange={(e) => setFinanceSelectedMonth(Number(e.target.value))}
-                        className="px-3 py-1.5 bg-neutral-50 border-2 border-neutral-950 rounded-none text-xs font-bold text-neutral-950 focus:outline-none cursor-pointer"
+                        className="px-3 py-1.5 bg-neutral-50 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-950 focus:outline-none cursor-pointer"
                       >
                         {MONTH_NAMES_ID.map((name, idx) => (
                           <option key={name} value={idx + 1}>
@@ -4100,7 +4269,7 @@ export default function AdminDashboardPage() {
                       <select
                         value={financeSelectedYear}
                         onChange={(e) => setFinanceSelectedYear(Number(e.target.value))}
-                        className="px-3 py-1.5 bg-neutral-50 border-2 border-neutral-950 rounded-none text-xs font-bold text-neutral-950 focus:outline-none cursor-pointer"
+                        className="px-3 py-1.5 bg-neutral-50 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-950 focus:outline-none cursor-pointer"
                       >
                         {financeAvailableYears.map((yr) => (
                           <option key={yr} value={yr}>
@@ -4119,7 +4288,7 @@ export default function AdminDashboardPage() {
 
               {/* Financial KPI Summary */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TOTAL PENDAPATAN KOTOR ({financePeriodMode === "daily" ? "HARIAN" : financePeriodMode === "weekly" ? "MINGGUAN" : "BULANAN"})
                   </span>
@@ -4131,7 +4300,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     BAGI HASIL / KOMISI CAPSTER
                   </span>
@@ -4141,7 +4310,7 @@ export default function AdminDashboardPage() {
                   <span className="text-xs text-neutral-500 mt-1 block">Skema komisi 40% bagi hasil</span>
                 </div>
 
-                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     ESTIMASI LABA BERSIH STUDIO
                   </span>
@@ -4153,7 +4322,7 @@ export default function AdminDashboardPage() {
               </div>
 
               {/* Transactions Table in Finance */}
-              <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
                 <div className="p-5 border-b border-neutral-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                   <div>
                     <h3 className="font-serif text-base font-bold text-neutral-900">
@@ -4167,14 +4336,14 @@ export default function AdminDashboardPage() {
                     <button
                       type="button"
                       onClick={() => setActiveTab("transactions")}
-                      className="px-3.5 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-bold rounded-none transition-colors cursor-pointer"
+                      className="px-3.5 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
                     >
                       Buka Riwayat Lengkap
                     </button>
                     <button
                       type="button"
                       onClick={handleExportFinanceCsv}
-                      className="px-3.5 py-1.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 text-xs font-bold rounded-none border-2 border-neutral-950 transition-colors cursor-pointer"
+                      className="px-3.5 py-1.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 text-xs font-bold rounded-xl border-2 border-neutral-950 transition-colors cursor-pointer"
                     >
                       Ekspor CSV
                     </button>
@@ -4215,7 +4384,7 @@ export default function AdminDashboardPage() {
                             <td className="p-3.5">{t.items.map((i) => i.name).join(", ")}</td>
                             <td className="p-3.5">
                               <span
-                                className={`px-2 py-0.5 rounded-none text-[10px] font-bold ${
+                                className={`px-2 py-0.5 rounded-xl text-[10px] font-bold ${
                                   t.paymentMethod === "QRIS"
                                     ? "bg-blue-50 text-blue-700"
                                     : t.paymentMethod === "Tunai"
@@ -4257,7 +4426,7 @@ export default function AdminDashboardPage() {
           {activeTab === "attendance" && (
             <div className="space-y-6">
               {/* Rules & Policy Notice */}
-              <div className="p-4 bg-neutral-900 text-white rounded-none border border-neutral-800 shadow-[3px_3px_0px_#0a0a0a] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+              <div className="p-4 bg-neutral-900 text-white rounded-xl border border-neutral-800 shadow-[3px_3px_0px_#0a0a0a] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
                 <div className="flex items-center gap-3">
                   
                   <div>
@@ -4271,7 +4440,7 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="px-3 py-1 bg-neutral-800 rounded-none text-neutral-300 font-mono font-bold text-xs">
+                  <span className="px-3 py-1 bg-neutral-800 rounded-xl text-neutral-300 font-mono font-bold text-xs">
                     Batas: 10:00 WIB
                   </span>
                 </div>
@@ -4279,14 +4448,14 @@ export default function AdminDashboardPage() {
 
               {/* Form Presensi Masuk Pagi (Card Interaktif) */}
               {user.role === "capster" ? (
-                <div className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 bg-neutral-900 text-white rounded-none text-[10px] font-mono font-bold">
+                        <span className="px-2 py-0.5 bg-neutral-900 text-white rounded-xl text-[10px] font-mono font-bold">
                           STATUS AKSES PRESENSI: READ-ONLY
                         </span>
-                        <span className="px-2 py-0.5 bg-amber-100 text-amber-900 rounded-none text-[10px] font-bold border border-amber-200">
+                        <span className="px-2 py-0.5 bg-amber-100 text-amber-900 rounded-xl text-[10px] font-bold border border-amber-200">
                           Device Pribadi Capster
                         </span>
                       </div>
@@ -4298,7 +4467,7 @@ export default function AdminDashboardPage() {
                       </p>
                     </div>
 
-                    <div className="bg-neutral-50 p-3.5 rounded-none border-2 border-neutral-950 text-xs w-full sm:w-auto text-left sm:text-right">
+                    <div className="bg-neutral-50 p-3.5 rounded-xl border-2 border-neutral-950 text-xs w-full sm:w-auto text-left sm:text-right">
                       <span className="text-[10px] uppercase font-bold text-neutral-400 block">ID RESMI ANDA</span>
                       <span className="font-mono font-bold text-sm text-neutral-900 block">{user.capsterId || "MKS-01"}</span>
                       <span className="text-[11px] text-neutral-600 block">{user.name}</span>
@@ -4306,7 +4475,7 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
               ) : user.role === "branch_admin" ? (
-                <div className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <div className="border-b border-neutral-200 pb-4 mb-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
                     <div>
                       <h3 className="font-serif text-base font-bold text-neutral-900">
@@ -4316,19 +4485,19 @@ export default function AdminDashboardPage() {
                         Pindai wajah / live selfie capster menggunakan kamera langsung studio. Tidak dapat mengambil dari galeri.
                       </p>
                     </div>
-                    <span className="px-2.5 py-1 bg-neutral-100 text-neutral-700 font-mono text-[11px] font-bold rounded-none">
+                    <span className="px-2.5 py-1 bg-neutral-100 text-neutral-700 font-mono text-[11px] font-bold rounded-xl">
                       Terminal Resmi: {user.branchName}
                     </span>
                   </div>
 
                   {clockInSuccess && (
-                    <div className="mb-4 p-3 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-none text-xs font-bold">
+                    <div className="mb-4 p-3 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xl text-xs font-bold">
                       {clockInSuccess}
                     </div>
                   )}
 
                   {clockInError && (
-                    <div className="mb-4 p-3 bg-rose-50 border border-rose-300 text-rose-900 rounded-none text-xs font-bold">
+                    <div className="mb-4 p-3 bg-rose-50 border border-rose-300 text-rose-900 rounded-xl text-xs font-bold">
                       {clockInError}
                     </div>
                   )}
@@ -4345,7 +4514,7 @@ export default function AdminDashboardPage() {
                           onChange={(e) =>
                             setClockInForm({ capsterId: e.target.value.toUpperCase() })
                           }
-                          className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs bg-white font-semibold focus:outline-none focus:border-neutral-900 mb-3"
+                          className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs bg-white font-semibold focus:outline-none focus:border-neutral-900 mb-3"
                         >
                           <option value="">-- Pilih Nama / ID Capster --</option>
                           {registeredCapsters
@@ -4369,7 +4538,7 @@ export default function AdminDashboardPage() {
                               setClockInForm({ capsterId: e.target.value.toUpperCase() })
                             }
                             placeholder="Contoh: MKS-01"
-                            className="flex-1 px-3 py-2 border-2 border-neutral-950 rounded-none text-xs font-mono font-bold uppercase focus:outline-none focus:border-neutral-900"
+                            className="flex-1 px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs font-mono font-bold uppercase focus:outline-none focus:border-neutral-900"
                           />
                         </div>
                         <span className="text-[10px] text-neutral-400 mt-1 block">
@@ -4379,7 +4548,7 @@ export default function AdminDashboardPage() {
 
                       {/* Detected Capster Card */}
                       {clockInForm.capsterId && (
-                        <div className="p-3.5 bg-neutral-50 border-2 border-neutral-950 rounded-none text-xs">
+                        <div className="p-3.5 bg-neutral-50 border-2 border-neutral-950 rounded-xl text-xs">
                           <span className="text-[10px] uppercase font-bold text-neutral-400 block mb-1">
                             DATA CAPSTER TERDETEKSI:
                           </span>
@@ -4398,7 +4567,7 @@ export default function AdminDashboardPage() {
                               <div>
                                 <strong className="text-sm text-neutral-900 block font-serif">{cap.name}</strong>
                                 <span className="text-neutral-500 text-[11px] block">{cap.role} • {cap.branchName}</span>
-                                <span className="mt-1 inline-block px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-none text-[9px] font-bold">
+                                <span className="mt-1 inline-block px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-xl text-[9px] font-bold">
                                   Terverifikasi Resmi
                                 </span>
                               </div>
@@ -4415,7 +4584,7 @@ export default function AdminDashboardPage() {
                       </label>
 
                       {/* Camera Viewport Container */}
-                      <div className="relative w-full aspect-video bg-neutral-900 rounded-none overflow-hidden border-2 border-dashed border-neutral-300 flex items-center justify-center">
+                      <div className="relative w-full aspect-video bg-neutral-900 rounded-xl overflow-hidden border-2 border-dashed border-neutral-300 flex items-center justify-center">
                         {/* State 1: Live Video Streaming */}
                         {isCameraActive && (
                           <div className="relative w-full h-full">
@@ -4426,7 +4595,7 @@ export default function AdminDashboardPage() {
                               muted
                               className="w-full h-full object-cover"
                             />
-                            <div className="absolute top-2 left-2 bg-rose-600 text-white text-[9px] px-2 py-0.5 rounded-none font-bold uppercase tracking-wider flex items-center gap-1 animate-pulse">
+                            <div className="absolute top-2 left-2 bg-rose-600 text-white text-[9px] px-2 py-0.5 rounded-xl font-bold uppercase tracking-wider flex items-center gap-1 animate-pulse">
                               <span className="w-1.5 h-1.5 rounded-full bg-white" />
                               <span>LIVE CAMERA</span>
                             </div>
@@ -4434,14 +4603,14 @@ export default function AdminDashboardPage() {
                               <button
                                 type="button"
                                 onClick={takeLiveSnapshot}
-                                className="px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-xs rounded-none shadow-lg cursor-pointer flex items-center gap-1.5"
+                                className="px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-xs rounded-xl shadow-lg cursor-pointer flex items-center gap-1.5"
                               >
                                 <span>Jepret Foto Live</span>
                               </button>
                               <button
                                 type="button"
                                 onClick={stopLiveCamera}
-                                className="px-3 py-2 bg-neutral-800/80 hover:bg-neutral-800 text-white text-xs rounded-none cursor-pointer"
+                                className="px-3 py-2 bg-neutral-800/80 hover:bg-neutral-800 text-white text-xs rounded-xl cursor-pointer"
                               >
                                 Batal
                               </button>
@@ -4457,14 +4626,14 @@ export default function AdminDashboardPage() {
                               alt="Selfie Kehadiran"
                               className="w-full h-full object-cover"
                             />
-                            <div className="absolute top-2 right-2 bg-emerald-600 text-white text-[9px] px-2 py-0.5 rounded-none font-bold flex items-center gap-1">
+                            <div className="absolute top-2 right-2 bg-emerald-600 text-white text-[9px] px-2 py-0.5 rounded-xl font-bold flex items-center gap-1">
                               <span>Foto Live Tersimpan</span>
                             </div>
                             <div className="absolute bottom-3 inset-x-0 flex items-center justify-center gap-2">
                               <button
                                 type="button"
                                 onClick={startLiveCamera}
-                                className="px-3 py-1.5 bg-neutral-900/90 text-white text-xs font-bold rounded-none hover:bg-neutral-900 cursor-pointer"
+                                className="px-3 py-1.5 bg-neutral-900/90 text-white text-xs font-bold rounded-xl hover:bg-neutral-900 cursor-pointer"
                               >
                                 Foto Ulang
                               </button>
@@ -4491,11 +4660,11 @@ export default function AdminDashboardPage() {
                               <button
                                 type="button"
                                 onClick={startLiveCamera}
-                                className="px-4 py-2 bg-white text-neutral-900 hover:bg-neutral-100 rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer transition-all shadow-[3px_3px_0px_#0a0a0a] flex items-center gap-1.5"
+                                className="px-4 py-2 bg-white text-neutral-900 hover:bg-neutral-100 rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer transition-all shadow-[3px_3px_0px_#0a0a0a] flex items-center gap-1.5"
                               >
                                 <span>Buka Live Camera</span>
                               </button>
-                              <label className="px-3 py-2 bg-neutral-800 text-neutral-200 hover:bg-neutral-700 rounded-none text-xs font-bold cursor-pointer transition-all">
+                              <label className="px-3 py-2 bg-neutral-800 text-neutral-200 hover:bg-neutral-700 rounded-xl text-xs font-bold cursor-pointer transition-all">
                                 <span>Kamera Bawaan HP</span>
                                 <input
                                   type="file"
@@ -4514,7 +4683,7 @@ export default function AdminDashboardPage() {
                       <button
                         type="submit"
                         disabled={!capturedPhoto || !clockInForm.capsterId}
-                        className="w-full py-3 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none uppercase tracking-wider transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shadow-[4px_4px_0px_#0a0a0a] flex items-center justify-center gap-2 mt-4"
+                        className="w-full py-3 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none uppercase tracking-wider transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shadow-[4px_4px_0px_#0a0a0a] flex items-center justify-center gap-2 mt-4"
                       >
                         <span>Kirim Presensi Masuk Pagi</span>
                       </button>
@@ -4525,7 +4694,7 @@ export default function AdminDashboardPage() {
 
               {/* Master Data Capster Terdaftar di Super Admin */}
               {user.role === "super_admin" && (
-                <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
                   <div className="p-4 border-b border-neutral-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
                     <div>
                       <h3 className="font-serif text-sm font-bold text-neutral-900">
@@ -4535,7 +4704,7 @@ export default function AdminDashboardPage() {
                         Hanya ID yang tertera di bawah ini yang dapat melakukan presensi kehadiran harian.
                       </p>
                     </div>
-                    <span className="text-[10px] bg-neutral-100 px-2 py-1 rounded-none font-bold text-neutral-700">
+                    <span className="text-[10px] bg-neutral-100 px-2 py-1 rounded-xl font-bold text-neutral-700">
                       Total: {registeredCapsters.length} Capster Terdaftar
                     </span>
                   </div>
@@ -4560,7 +4729,7 @@ export default function AdminDashboardPage() {
                               <td className="p-3 font-semibold text-neutral-900">{c.name}</td>
                               <td className="p-3">
                                 <span
-                                  className={`px-2 py-0.5 rounded-none text-[10px] font-bold ${
+                                  className={`px-2 py-0.5 rounded-xl text-[10px] font-bold ${
                                     c.branchId === "cabang1"
                                       ? "bg-amber-100 text-amber-900 border border-amber-200"
                                       : "bg-indigo-100 text-indigo-900 border border-indigo-200"
@@ -4584,7 +4753,7 @@ export default function AdminDashboardPage() {
               )}
 
               {/* Attendance Table */}
-              <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
                 <div className="p-5 border-b border-neutral-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
                   <div>
                     <h3 className="font-serif text-base font-bold text-neutral-900">
@@ -4623,7 +4792,7 @@ export default function AdminDashboardPage() {
                               <button
                                 type="button"
                                 onClick={() => setPreviewPhotoModal(att.photoUrl || null)}
-                                className="w-10 h-10 rounded-none overflow-hidden border-2 border-neutral-950 relative shadow-[2px_2px_0px_#0a0a0a] hover:opacity-80 transition-opacity cursor-pointer block"
+                                className="w-10 h-10 rounded-xl overflow-hidden border-2 border-neutral-950 relative shadow-[2px_2px_0px_#0a0a0a] hover:opacity-80 transition-opacity cursor-pointer block"
                               >
                                 <img
                                   src={att.photoUrl}
@@ -4639,7 +4808,7 @@ export default function AdminDashboardPage() {
                           <td className="p-3.5 font-bold text-neutral-900">{att.capsterName}</td>
                           <td className="p-3.5">
                             <span
-                              className={`px-2 py-0.5 rounded-none text-[10px] font-bold ${
+                              className={`px-2 py-0.5 rounded-xl text-[10px] font-bold ${
                                 att.branchId === "cabang1"
                                   ? "bg-amber-100 text-amber-900"
                                   : "bg-indigo-100 text-indigo-900"
@@ -4653,7 +4822,7 @@ export default function AdminDashboardPage() {
                           <td className="p-3.5 font-mono text-neutral-400">10:00 WIB</td>
                           <td className="p-3.5">
                             <span
-                              className={`px-2.5 py-0.5 rounded-none text-[10px] font-bold inline-flex items-center gap-1 ${
+                              className={`px-2.5 py-0.5 rounded-xl text-[10px] font-bold inline-flex items-center gap-1 ${
                                 att.status === "Tepat Waktu"
                                   ? "bg-emerald-100 text-emerald-800"
                                   : att.status === "Terlambat"
@@ -4684,14 +4853,14 @@ export default function AdminDashboardPage() {
           {activeTab === "commissions" && (
             <div className="space-y-6">
               {/* Header */}
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                 <div>
                   <div className="flex items-center gap-2">
                     <h3 className="font-serif text-lg font-bold text-neutral-900">
                       {user.role === "capster" ? "Perolehan Komisi Saya" : "Laporan Komisi Seluruh Capster"}
                     </h3>
                     <span
-                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-none uppercase tracking-wider ${
+                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-xl uppercase tracking-wider ${
                         user.role === "super_admin"
                           ? "bg-amber-100 text-amber-800 border border-amber-200"
                           : "bg-blue-100 text-blue-800 border border-blue-200"
@@ -4711,7 +4880,7 @@ export default function AdminDashboardPage() {
                   <button
                     type="button"
                     onClick={() => setActiveTab("payroll")}
-                    className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer flex items-center gap-2"
+                    className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer flex items-center gap-2"
                   >
                     <span>{user.role === "capster" ? "Buka Slip Gaji" : "Lihat Rekap Payroll"}</span>
                   </button>
@@ -4720,7 +4889,7 @@ export default function AdminDashboardPage() {
 
               {/* Commission Formula Rules Banner */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="bg-neutral-900 text-white p-4 rounded-none border border-neutral-800 shadow-[3px_3px_0px_#0a0a0a] flex items-center justify-between">
+                <div className="bg-neutral-900 text-white p-4 rounded-xl border border-neutral-800 shadow-[3px_3px_0px_#0a0a0a] flex items-center justify-between">
                   <div>
                     <span className="text-[10px] uppercase font-bold tracking-wider text-neutral-400 block">
                       SKEMA KOMISI LAYANAN / JASA
@@ -4730,12 +4899,12 @@ export default function AdminDashboardPage() {
                       Dihitung otomatis dari setiap transaksi haircut, styling, coloring &amp; hair treatment.
                     </p>
                   </div>
-                  <div className="w-12 h-12 rounded-none bg-neutral-800 flex items-center justify-center font-serif font-bold text-lg text-neutral-200">
+                  <div className="w-12 h-12 rounded-xl bg-neutral-800 flex items-center justify-center font-serif font-bold text-lg text-neutral-200">
                     40%
                   </div>
                 </div>
 
-                <div className="bg-neutral-900 text-white p-4 rounded-none border border-neutral-800 shadow-[3px_3px_0px_#0a0a0a] flex items-center justify-between">
+                <div className="bg-neutral-900 text-white p-4 rounded-xl border border-neutral-800 shadow-[3px_3px_0px_#0a0a0a] flex items-center justify-between">
                   <div>
                     <span className="text-[10px] uppercase font-bold tracking-wider text-neutral-400 block">
                       SKEMA INSENTIF PENJUALAN PRODUK
@@ -4745,14 +4914,14 @@ export default function AdminDashboardPage() {
                       Bonus langsung dari penjualan Pomade, Matte Clay, Hair Powder, &amp; Tonic ke customer.
                     </p>
                   </div>
-                  <div className="w-12 h-12 rounded-none bg-neutral-800 flex items-center justify-center font-serif font-bold text-lg text-neutral-200">
+                  <div className="w-12 h-12 rounded-xl bg-neutral-800 flex items-center justify-center font-serif font-bold text-lg text-neutral-200">
                     10%
                   </div>
                 </div>
               </div>
 
               {/* Commission Summary Table / Cards per Capster */}
-              <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
                 <div className="p-4 border-b border-neutral-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
                   <div>
                     <h4 className="font-serif text-sm font-bold text-neutral-900">
@@ -4838,7 +5007,7 @@ export default function AdminDashboardPage() {
                               </td>
                               <td className="p-3.5 whitespace-nowrap">
                                 <span
-                                  className={`px-2 py-0.5 rounded-none text-[10px] font-bold ${
+                                  className={`px-2 py-0.5 rounded-xl text-[10px] font-bold ${
                                     c.branchId === "cabang1"
                                       ? "bg-amber-100 text-amber-900 border border-amber-200"
                                       : "bg-indigo-100 text-indigo-900 border border-indigo-200"
@@ -4889,7 +5058,7 @@ export default function AdminDashboardPage() {
                                         .reduce((sum, k) => sum + k.nominal, 0),
                                     });
                                   }}
-                                  className="px-2.5 py-1 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none text-[10px] font-bold cursor-pointer shadow-[2px_2px_0px_#0a0a0a]"
+                                  className="px-2.5 py-1 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-[10px] font-bold cursor-pointer shadow-[2px_2px_0px_#0a0a0a]"
                                 >
                                   Slip Gaji
                                 </button>
@@ -4910,14 +5079,14 @@ export default function AdminDashboardPage() {
           {activeTab === "payroll" && (
             <div className="space-y-6">
               {/* Header */}
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                 <div>
                   <div className="flex items-center gap-2">
                     <h3 className="font-serif text-lg font-bold text-neutral-900">
                       {user.role === "capster" ? "Slip Gaji & Payroll Saya" : "Laporan Payroll Penggajian Seluruh Capster"}
                     </h3>
                     <span
-                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-none uppercase tracking-wider ${
+                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-xl uppercase tracking-wider ${
                         user.role === "super_admin"
                           ? "bg-amber-100 text-amber-800 border border-amber-200"
                           : "bg-blue-100 text-blue-800 border border-blue-200"
@@ -4935,7 +5104,7 @@ export default function AdminDashboardPage() {
                   <button
                     type="button"
                     onClick={() => setIsPayrollRecapOpen(true)}
-                    className="px-3.5 py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 border-2 border-neutral-950 rounded-none text-xs font-bold transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer"
+                    className="px-3.5 py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 border-2 border-neutral-950 rounded-xl text-xs font-bold transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer"
                   >
                     Cetak Rekap Bulanan
                   </button>
@@ -4969,7 +5138,7 @@ export default function AdminDashboardPage() {
                     const takeHomePay = totalBasePay + totalComm - approvedKasbon;
 
                     return (
-                      <div key={c.id} className="bg-white rounded-none border-2 border-neutral-950 p-5 shadow-[3px_3px_0px_#0a0a0a] flex flex-col justify-between">
+                      <div key={c.id} className="bg-white rounded-xl border-2 border-neutral-950 p-5 shadow-[3px_3px_0px_#0a0a0a] flex flex-col justify-between">
                         <div>
                           <div className="flex items-start justify-between">
                             <div>
@@ -4977,7 +5146,7 @@ export default function AdminDashboardPage() {
                               <h4 className="font-bold text-base text-neutral-900 font-serif">{c.name}</h4>
                               <p className="text-[11px] text-neutral-500">{c.role} • {c.branchName}</p>
                             </div>
-                            <span className="px-2 py-0.5 rounded-none text-[10px] font-bold bg-neutral-100 text-neutral-700">
+                            <span className="px-2 py-0.5 rounded-xl text-[10px] font-bold bg-neutral-100 text-neutral-700">
                               Nov 2026
                             </span>
                           </div>
@@ -5033,7 +5202,7 @@ export default function AdminDashboardPage() {
                                   kasbonDeduction: approvedKasbon,
                                 });
                               }}
-                              className="px-3 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none text-xs font-bold transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer"
+                              className="px-3 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-xs font-bold transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer"
                             >
                               Lihat Slip Resmi
                             </button>
@@ -5052,13 +5221,13 @@ export default function AdminDashboardPage() {
           {activeTab === "promos" && user.role === "super_admin" && (
             <div className="space-y-6">
               {/* Header */}
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                 <div>
                   <div className="flex items-center gap-2">
                     <h3 className="font-serif text-lg font-bold text-neutral-900">
                       Sistem Kode Promo &amp; Voucher Diskon
                     </h3>
-                    <span className="bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold px-2.5 py-0.5 rounded-none uppercase tracking-wider">
+                    <span className="bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold px-2.5 py-0.5 rounded-xl uppercase tracking-wider">
                       Super Admin Saja
                     </span>
                   </div>
@@ -5071,7 +5240,7 @@ export default function AdminDashboardPage() {
                   <button
                     type="button"
                     onClick={() => setIsAddPromoModalOpen(true)}
-                    className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer flex items-center gap-2"
+                    className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer flex items-center gap-2"
                   >
                     <span>+ Buat Kode Promo Baru</span>
                   </button>
@@ -5080,7 +5249,7 @@ export default function AdminDashboardPage() {
 
               {/* Promo Quick Stats */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TOTAL KODE PROMO AKTIF
                   </span>
@@ -5092,7 +5261,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TOTAL KLAIM VOUCHER DIGUNAKAN
                   </span>
@@ -5104,7 +5273,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     CAKUPAN PROMO CABANG
                   </span>
@@ -5118,7 +5287,7 @@ export default function AdminDashboardPage() {
               </div>
 
               {/* Promo Code Table */}
-              <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
                 <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
                   <div>
                     <h4 className="font-serif text-sm font-bold text-neutral-900">
@@ -5149,7 +5318,7 @@ export default function AdminDashboardPage() {
                       {promoList.map((p) => (
                         <tr key={p.id} className="hover:bg-neutral-50/70 transition-colors">
                           <td className="p-3.5">
-                            <span className="px-2.5 py-1 bg-neutral-950 text-white font-mono font-bold rounded-none text-xs tracking-wider">
+                            <span className="px-2.5 py-1 bg-neutral-950 text-white font-mono font-bold rounded-xl text-xs tracking-wider">
                               {p.code}
                             </span>
                           </td>
@@ -5166,7 +5335,7 @@ export default function AdminDashboardPage() {
                           </td>
                           <td className="p-3.5 whitespace-nowrap">
                             <span
-                              className={`px-2 py-0.5 rounded-none text-[10px] font-bold ${
+                              className={`px-2 py-0.5 rounded-xl text-[10px] font-bold ${
                                 p.branchId === "all"
                                   ? "bg-purple-100 text-purple-900 border border-purple-200"
                                   : p.branchId === "cabang1"
@@ -5189,7 +5358,7 @@ export default function AdminDashboardPage() {
                           </td>
                           <td className="p-3.5 text-center">
                             <span
-                              className={`px-2 py-0.5 rounded-none text-[10px] font-bold ${
+                              className={`px-2 py-0.5 rounded-xl text-[10px] font-bold ${
                                 p.isActive
                                   ? "bg-emerald-100 text-emerald-800"
                                   : "bg-neutral-100 text-neutral-600"
@@ -5203,7 +5372,7 @@ export default function AdminDashboardPage() {
                               <button
                                 type="button"
                                 onClick={() => handleTogglePromoStatus(p.id)}
-                                className={`px-2 py-1 rounded-none text-[10px] font-bold cursor-pointer ${
+                                className={`px-2 py-1 rounded-xl text-[10px] font-bold cursor-pointer ${
                                   p.isActive
                                     ? "bg-neutral-100 hover:bg-neutral-200 text-neutral-700"
                                     : "bg-emerald-600 hover:bg-emerald-700 text-white"
@@ -5214,7 +5383,7 @@ export default function AdminDashboardPage() {
                               <button
                                 type="button"
                                 onClick={() => handleDeletePromo(p.id)}
-                                className="px-2 py-1 bg-rose-100 hover:bg-rose-200 text-rose-700 rounded-none text-[10px] font-bold cursor-pointer"
+                                className="px-2 py-1 bg-rose-100 hover:bg-rose-200 text-rose-700 rounded-xl text-[10px] font-bold cursor-pointer"
                               >
                                 Hapus
                               </button>
@@ -5234,17 +5403,93 @@ export default function AdminDashboardPage() {
           {/* =========================================================================
               TAB: PENILAIAN & ULASAN CAPSTER (RATING & FEEDBACK PELANGGAN)
           ========================================================================= */}
+          {activeTab === "customers" && (
+            <div className="space-y-6">
+              <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h3 className="font-serif text-base font-bold text-neutral-900">
+                    Manajemen Customer &amp; Kartu Loyalty Otomatis
+                  </h3>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    Setiap transaksi POS dengan nomor telepon otomatis menambah 1 cap kunjungan customer.
+                  </p>
+                </div>
+                <input
+                  type="text"
+                  value={customerSearchQuery}
+                  onChange={(e) => setCustomerSearchQuery(e.target.value)}
+                  placeholder="Cari nama atau no. telepon..."
+                  className="px-3.5 py-2 border-2 border-neutral-950 rounded-xl text-xs w-full sm:w-64 focus:outline-none"
+                />
+              </div>
+
+              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                      <tr>
+                        <th className="p-3.5">Nama Customer</th>
+                        <th className="p-3.5">No. Telepon</th>
+                        <th className="p-3.5">Cabang Terakhir</th>
+                        <th className="p-3.5 text-center">Loyalty Cap (Cukur)</th>
+                        <th className="p-3.5 text-right">Total Belanja</th>
+                        <th className="p-3.5">Kunjungan Terakhir</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y-2 divide-neutral-200 text-neutral-700">
+                      {(() => {
+                        const filtered = customerList.filter((c) => {
+                          if (!customerSearchQuery.trim()) return true;
+                          const q = customerSearchQuery.toLowerCase();
+                          return (
+                            c.name.toLowerCase().includes(q) ||
+                            c.phone.toLowerCase().includes(q)
+                          );
+                        });
+                        if (filtered.length === 0) {
+                          return (
+                            <tr>
+                              <td colSpan={6} className="p-8 text-center text-xs font-semibold text-neutral-500">
+                                Belum ada data customer loyalty. Input nomor telepon di kasir POS untuk mulai mencatat cap otomatis.
+                              </td>
+                            </tr>
+                          );
+                        }
+                        return filtered.map((c) => (
+                          <tr key={c.id} className="hover:bg-neutral-50">
+                            <td className="p-3.5 font-bold text-neutral-900">{c.name}</td>
+                            <td className="p-3.5 font-mono font-semibold text-neutral-800">{c.phone}</td>
+                            <td className="p-3.5">{c.branchId === "cabang1" ? "Syeh Quro" : "Telukjambe"}</td>
+                            <td className="p-3.5 text-center">
+                              <span className="px-2.5 py-1 bg-neutral-950 text-white rounded-xl text-[11px] font-bold">
+                                {c.stampsCount}x Cap
+                              </span>
+                            </td>
+                            <td className="p-3.5 text-right font-bold text-neutral-900 font-serif">
+                              Rp {c.totalSpent.toLocaleString("id-ID")}
+                            </td>
+                            <td className="p-3.5 text-[11px] text-neutral-600">{c.lastVisitAt}</td>
+                          </tr>
+                        ));
+                      })()}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
           {activeTab === "reviews" && (
             <div className="space-y-6">
               {/* Header */}
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                 <div>
                   <div className="flex items-center gap-2">
                     <h3 className="font-serif text-lg font-bold text-neutral-900">
                       {user.role === "capster" ? "Penilaian & Rating Kinerja Saya" : "Rekapitulasi Penilaian Kinerja Seluruh Capster"}
                     </h3>
                     <span
-                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-none uppercase tracking-wider ${
+                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-xl uppercase tracking-wider ${
                         user.role === "super_admin"
                           ? "bg-amber-100 text-amber-800 border border-amber-200"
                           : "bg-blue-100 text-blue-800 border border-blue-200"
@@ -5261,7 +5506,7 @@ export default function AdminDashboardPage() {
                 </div>
 
                 {user.role === "capster" && (
-                  <div className="flex items-center gap-2 bg-neutral-900 text-white px-4 py-2.5 rounded-none">
+                  <div className="flex items-center gap-2 bg-neutral-900 text-white px-4 py-2.5 rounded-xl">
                     <span className="text-[10px] uppercase font-bold text-neutral-400">RATING RATA-RATA:</span>
                     <span className="font-serif font-bold text-base text-amber-400">
                       {reviewList.filter((r) => r.capsterName.toLowerCase().includes(user.name.split(" ")[0].toLowerCase())).length > 0
@@ -5281,7 +5526,7 @@ export default function AdminDashboardPage() {
 
               {/* Review KPI Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TOTAL ULASAN DITERIMA
                   </span>
@@ -5297,7 +5542,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TINGKAT KEPUASAN (CSAT)
                   </span>
@@ -5309,18 +5554,18 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TAG TERPOPULER
                   </span>
                   <div className="flex flex-wrap gap-1 mt-2">
-                    <span className="px-2 py-0.5 bg-neutral-100 text-neutral-800 rounded-none text-[10px] font-bold">
+                    <span className="px-2 py-0.5 bg-neutral-100 text-neutral-800 rounded-xl text-[10px] font-bold">
                       Potongan Rapi
                     </span>
-                    <span className="px-2 py-0.5 bg-neutral-100 text-neutral-800 rounded-none text-[10px] font-bold">
+                    <span className="px-2 py-0.5 bg-neutral-100 text-neutral-800 rounded-xl text-[10px] font-bold">
                       Fade Halus
                     </span>
-                    <span className="px-2 py-0.5 bg-neutral-100 text-neutral-800 rounded-none text-[10px] font-bold">
+                    <span className="px-2 py-0.5 bg-neutral-100 text-neutral-800 rounded-xl text-[10px] font-bold">
                       Detail Tinggi
                     </span>
                   </div>
@@ -5328,7 +5573,7 @@ export default function AdminDashboardPage() {
               </div>
 
               {/* Review List Cards */}
-              <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
                 <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
                   <div>
                     <h4 className="font-serif text-sm font-bold text-neutral-900">
@@ -5355,7 +5600,7 @@ export default function AdminDashboardPage() {
                           <div className="flex items-center gap-2">
                             <span className="font-bold text-sm text-neutral-900">{rev.customerName}</span>
                             <span className="text-[11px] text-neutral-400">• {rev.date}</span>
-                            <span className="px-2 py-0.5 bg-amber-50 text-amber-900 border border-amber-200 rounded-none text-[10px] font-bold">
+                            <span className="px-2 py-0.5 bg-amber-50 text-amber-900 border border-amber-200 rounded-xl text-[10px] font-bold">
                               Rating: {rev.rating} / 5.0
                             </span>
                           </div>
@@ -5364,7 +5609,7 @@ export default function AdminDashboardPage() {
                           </span>
                         </div>
 
-                        <p className="text-xs text-neutral-700 mt-2 leading-relaxed bg-neutral-50 p-3 rounded-none border border-neutral-100">
+                        <p className="text-xs text-neutral-700 mt-2 leading-relaxed bg-neutral-50 p-3 rounded-xl border border-neutral-100">
                           &ldquo;{rev.comment}&rdquo;
                         </p>
 
@@ -5372,7 +5617,7 @@ export default function AdminDashboardPage() {
                           {rev.tags.map((tag, idx) => (
                             <span
                               key={idx}
-                              className="px-2 py-0.5 bg-neutral-100 text-neutral-600 rounded-none text-[10px] font-medium"
+                              className="px-2 py-0.5 bg-neutral-100 text-neutral-600 rounded-xl text-[10px] font-medium"
                             >
                               #{tag}
                             </span>
@@ -5394,7 +5639,7 @@ export default function AdminDashboardPage() {
             <div className="space-y-6">
               {capsterPageMode === "form" ? (
                 /* INLINE PAGE DETAIL: TAMBAH / EDIT CAPSTER */
-                <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
                   <div className="p-5 border-b border-neutral-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                       <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-neutral-400 block">
@@ -5410,7 +5655,7 @@ export default function AdminDashboardPage() {
                         setCapsterPageMode("list");
                         setEditingCapsterId(null);
                       }}
-                      className="px-3.5 py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none border-2 border-neutral-950 cursor-pointer"
+                      className="px-3.5 py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none border-2 border-neutral-950 cursor-pointer"
                     >
                       Kembali ke Daftar Capster
                     </button>
@@ -5435,7 +5680,7 @@ export default function AdminDashboardPage() {
                               setNewCapsterForm({ ...newCapsterForm, name: e.target.value })
                             }
                             placeholder="Contoh: Andri Wijaya"
-                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                           />
                         </div>
 
@@ -5451,7 +5696,7 @@ export default function AdminDashboardPage() {
                               setNewCapsterForm({ ...newCapsterForm, nikKtp: e.target.value.replace(/\D/g, "").slice(0, 16) })
                             }
                             placeholder="Contoh: 3215011204950001"
-                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs font-mono focus:outline-none focus:border-neutral-900"
+                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs font-mono focus:outline-none focus:border-neutral-900"
                           />
                         </div>
 
@@ -5467,7 +5712,7 @@ export default function AdminDashboardPage() {
                               setNewCapsterForm({ ...newCapsterForm, phone: e.target.value })
                             }
                             placeholder="Contoh: 0812-3456-7890"
-                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                           />
                         </div>
                       </div>
@@ -5484,7 +5729,7 @@ export default function AdminDashboardPage() {
                             setNewCapsterForm({ ...newCapsterForm, address: e.target.value })
                           }
                           placeholder="Contoh: Jl. Syeh Quro No. 45, Karawang Wetan"
-                          className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                          className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                         />
                       </div>
                     </div>
@@ -5507,7 +5752,7 @@ export default function AdminDashboardPage() {
                                 branchId: e.target.value as "cabang1" | "cabang2",
                               })
                             }
-                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
                           >
                             <option value="cabang1">Studio 1 — Syeh Quro</option>
                             <option value="cabang2">Studio 2 — Telukjambe</option>
@@ -5523,7 +5768,7 @@ export default function AdminDashboardPage() {
                             onChange={(e) =>
                               setNewCapsterForm({ ...newCapsterForm, role: e.target.value })
                             }
-                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
                           >
                             <option value="Senior Barber">Senior Barber</option>
                             <option value="Master Barber">Master Barber</option>
@@ -5540,7 +5785,7 @@ export default function AdminDashboardPage() {
                       <h4 className="text-[11px] uppercase font-bold tracking-wider text-neutral-500 border-b border-neutral-100 pb-1.5">
                         3. Manajemen Gaji Bulanan &amp; Komisi
                       </h4>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-neutral-50 p-4 rounded-none border-2 border-neutral-950">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-neutral-50 p-4 rounded-xl border-2 border-neutral-950">
                         <div>
                           <label className="block text-[10px] uppercase font-bold text-neutral-600 mb-1">
                             Gaji Pokok Bulanan (Rp) *
@@ -5554,7 +5799,7 @@ export default function AdminDashboardPage() {
                               setNewCapsterForm({ ...newCapsterForm, baseMonthlyPay: parseRibuan(e.target.value) })
                             }
                             placeholder="1.300.000"
-                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs bg-white font-mono font-bold focus:outline-none focus:border-neutral-900"
+                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs bg-white font-mono font-bold focus:outline-none focus:border-neutral-900"
                           />
                         </div>
                         <div>
@@ -5570,7 +5815,7 @@ export default function AdminDashboardPage() {
                             onChange={(e) =>
                               setNewCapsterForm({ ...newCapsterForm, serviceCommissionRate: Number(e.target.value) })
                             }
-                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs bg-white font-bold focus:outline-none focus:border-neutral-900"
+                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs bg-white font-bold focus:outline-none focus:border-neutral-900"
                           />
                         </div>
                         <div>
@@ -5586,7 +5831,7 @@ export default function AdminDashboardPage() {
                             onChange={(e) =>
                               setNewCapsterForm({ ...newCapsterForm, productCommissionRate: Number(e.target.value) })
                             }
-                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs bg-white font-bold focus:outline-none focus:border-neutral-900"
+                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs bg-white font-bold focus:outline-none focus:border-neutral-900"
                           />
                         </div>
                       </div>
@@ -5599,13 +5844,13 @@ export default function AdminDashboardPage() {
                           setCapsterPageMode("list");
                           setEditingCapsterId(null);
                         }}
-                        className="px-4 py-2 border-2 border-neutral-950 rounded-none text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                        className="px-4 py-2 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
                       >
                         Batal
                       </button>
                       <button
                         type="submit"
-                        className="px-6 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+                        className="px-6 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
                       >
                         {editingCapsterId ? "Simpan Perubahan Data" : "Simpan & Terbitkan Akun"}
                       </button>
@@ -5616,13 +5861,13 @@ export default function AdminDashboardPage() {
                 /* LIST VIEW */
                 <>
                   {/* Header */}
-                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                     <div>
                       <div className="flex items-center gap-2">
                         <h3 className="font-serif text-lg font-bold text-neutral-900">
                           Manajemen Capster, KTP &amp; Gaji Bulanan
                         </h3>
-                        <span className="bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold px-2.5 py-0.5 rounded-none uppercase tracking-wider">
+                        <span className="bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold px-2.5 py-0.5 rounded-xl uppercase tracking-wider">
                           Super Admin Saja
                         </span>
                       </div>
@@ -5635,7 +5880,7 @@ export default function AdminDashboardPage() {
                       <button
                         type="button"
                         onClick={openAddCapsterPage}
-                        className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer flex items-center gap-2"
+                        className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer flex items-center gap-2"
                       >
                         <span>+ Tambah Capster Baru</span>
                       </button>
@@ -5644,10 +5889,10 @@ export default function AdminDashboardPage() {
 
                   {/* Newly Created Credential Alert Box */}
                   {createdCapsterCredential && (
-                    <div className="bg-emerald-50 border-2 border-emerald-400 rounded-none p-5 shadow-[3px_3px_0px_#0a0a0a] space-y-3">
+                    <div className="bg-emerald-50 border-2 border-emerald-400 rounded-xl p-5 shadow-[3px_3px_0px_#0a0a0a] space-y-3">
                       <div className="flex items-start justify-between gap-4">
                         <div>
-                          <span className="px-2 py-0.5 bg-emerald-600 text-white text-[10px] font-bold rounded-none uppercase tracking-wider">
+                          <span className="px-2 py-0.5 bg-emerald-600 text-white text-[10px] font-bold rounded-xl uppercase tracking-wider">
                             Akun Capster Berhasil Dibuat
                           </span>
                           <h4 className="font-serif text-base font-bold text-emerald-950 mt-1.5">
@@ -5660,13 +5905,13 @@ export default function AdminDashboardPage() {
                         <button
                           type="button"
                           onClick={() => setCreatedCapsterCredential(null)}
-                          className="text-emerald-700 hover:text-emerald-950 text-xs font-bold px-2 py-1 rounded-none hover:bg-emerald-100 cursor-pointer"
+                          className="text-emerald-700 hover:text-emerald-950 text-xs font-bold px-2 py-1 rounded-xl hover:bg-emerald-100 cursor-pointer"
                         >
                           Tutup
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-white p-4 rounded-none border border-emerald-200 text-xs">
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-white p-4 rounded-xl border border-emerald-200 text-xs">
                         <div>
                           <span className="text-[10px] uppercase font-bold text-neutral-400 block">ID CAPSTER (ABSENSI)</span>
                           <span className="font-mono font-bold text-sm text-neutral-900">{createdCapsterCredential.id}</span>
@@ -5693,7 +5938,7 @@ export default function AdminDashboardPage() {
                             navigator.clipboard?.writeText(text);
                             showToast("Kredensial login berhasil disalin ke clipboard!");
                           }}
-                          className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+                          className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
                         >
                           Salin Kredensial Login
                         </button>
@@ -5702,7 +5947,7 @@ export default function AdminDashboardPage() {
                   )}
 
                   {/* Registered Capsters Table */}
-                  <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                  <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
                     <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
                       <div>
                         <h4 className="font-serif text-sm font-bold text-neutral-900">
@@ -5738,7 +5983,7 @@ export default function AdminDashboardPage() {
                                 </td>
                                 <td className="p-3.5 whitespace-nowrap">
                                   <span
-                                    className={`px-2 py-0.5 rounded-none text-[10px] font-bold inline-block ${
+                                    className={`px-2 py-0.5 rounded-xl text-[10px] font-bold inline-block ${
                                       c.branchId === "cabang1"
                                         ? "bg-amber-100 text-amber-900 border border-amber-200"
                                         : "bg-indigo-100 text-indigo-900 border border-indigo-200"
@@ -5777,14 +6022,14 @@ export default function AdminDashboardPage() {
                                     <button
                                       type="button"
                                       onClick={() => openEditCapsterPage(c)}
-                                      className="px-2.5 py-1 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none text-[10px] font-bold cursor-pointer"
+                                      className="px-2.5 py-1 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-[10px] font-bold cursor-pointer"
                                     >
                                       Edit
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => handleDeleteCapster(c.id)}
-                                      className="px-2.5 py-1 bg-rose-100 hover:bg-rose-200 text-rose-700 rounded-none text-[10px] font-bold cursor-pointer"
+                                      className="px-2.5 py-1 bg-rose-100 hover:bg-rose-200 text-rose-700 rounded-xl text-[10px] font-bold cursor-pointer"
                                     >
                                       Hapus
                                     </button>
@@ -5807,13 +6052,13 @@ export default function AdminDashboardPage() {
           ========================================================================= */}
           {activeTab === "packages" && (user.role === "super_admin" || user.role === "branch_admin") && (
             <div className="space-y-6">
-              <div className="bg-white p-5 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div>
                   <div className="flex items-center gap-2">
                     <h3 className="font-serif text-lg font-bold text-neutral-900">
                       Manajemen Paket Layanan Studio
                     </h3>
-                    <span className="bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold px-2.5 py-0.5 rounded-none uppercase tracking-wider">
+                    <span className="bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold px-2.5 py-0.5 rounded-xl uppercase tracking-wider">
                       Sinkron POS &amp; Landing Page
                     </span>
                   </div>
@@ -5824,14 +6069,14 @@ export default function AdminDashboardPage() {
                 <button
                   type="button"
                   onClick={() => setIsAddPackageOpen(!isAddPackageOpen)}
-                  className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer"
+                  className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer"
                 >
                   {isAddPackageOpen ? "Tutup Form" : "+ Tambah Paket Baru"}
                 </button>
               </div>
 
               {isAddPackageOpen && (
-                <form onSubmit={handleCreatePackage} className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] space-y-4 text-xs">
+                <form onSubmit={handleCreatePackage} className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] space-y-4 text-xs">
                   <h4 className="font-serif text-sm font-bold text-neutral-900 border-b border-neutral-100 pb-2">
                     Buat Paket Layanan Baru
                   </h4>
@@ -5846,7 +6091,7 @@ export default function AdminDashboardPage() {
                         value={newPackageForm.name}
                         onChange={(e) => setNewPackageForm({ ...newPackageForm, name: e.target.value })}
                         placeholder="Contoh: Signature Haircut & Style"
-                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                       />
                     </div>
                     <div>
@@ -5859,7 +6104,7 @@ export default function AdminDashboardPage() {
                         value={newPackageForm.duration}
                         onChange={(e) => setNewPackageForm({ ...newPackageForm, duration: e.target.value })}
                         placeholder="Contoh: 45 Min"
-                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                       />
                     </div>
                     <div>
@@ -5873,7 +6118,7 @@ export default function AdminDashboardPage() {
                         value={formatRibuan(newPackageForm.price)}
                         onChange={(e) => setNewPackageForm({ ...newPackageForm, price: parseRibuan(e.target.value) })}
                         placeholder="70.000"
-                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs font-mono font-bold focus:outline-none focus:border-neutral-900"
+                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs font-mono font-bold focus:outline-none focus:border-neutral-900"
                       />
                     </div>
                   </div>
@@ -5886,20 +6131,20 @@ export default function AdminDashboardPage() {
                       value={newPackageForm.desc}
                       onChange={(e) => setNewPackageForm({ ...newPackageForm, desc: e.target.value })}
                       placeholder="Contoh: Konsultasi bentuk wajah, cuci rambut, potongan presisi, hot towel & styling."
-                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                     />
                   </div>
                   <div className="flex justify-end gap-2">
                     <button
                       type="button"
                       onClick={() => setIsAddPackageOpen(false)}
-                      className="px-4 py-2 border-2 border-neutral-950 rounded-none text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                      className="px-4 py-2 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
                     >
                       Batal
                     </button>
                     <button
                       type="submit"
-                      className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none text-xs font-bold cursor-pointer"
+                      className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-xs font-bold cursor-pointer"
                     >
                       Simpan Paket
                     </button>
@@ -5907,7 +6152,7 @@ export default function AdminDashboardPage() {
                 </form>
               )}
 
-              <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
@@ -5940,14 +6185,14 @@ export default function AdminDashboardPage() {
                                 <button
                                   type="button"
                                   onClick={() => openEditPackage(pkg)}
-                                  className="px-2.5 py-1 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none text-[10px] font-bold cursor-pointer"
+                                  className="px-2.5 py-1 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-[10px] font-bold cursor-pointer"
                                 >
                                   Edit
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => handleDeletePackage(pkg.id)}
-                                  className="px-2.5 py-1 bg-rose-100 hover:bg-rose-200 text-rose-700 rounded-none text-[10px] font-bold cursor-pointer"
+                                  className="px-2.5 py-1 bg-rose-100 hover:bg-rose-200 text-rose-700 rounded-xl text-[10px] font-bold cursor-pointer"
                                 >
                                   Hapus
                                 </button>
@@ -5968,7 +6213,7 @@ export default function AdminDashboardPage() {
           ========================================================================= */}
           {activeTab === "inventory" && (
             <div className="space-y-6">
-              <div className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] flex flex-col sm:flex-row items-center justify-between gap-4">
                 <div>
                   <h3 className="font-serif text-base font-bold text-neutral-900">Manajemen Stok Barang &amp; Alat</h3>
                   <p className="text-xs text-neutral-500">Pantau ketersediaan produk pomade, powder, serta alat potong studio</p>
@@ -5976,14 +6221,14 @@ export default function AdminDashboardPage() {
                 <button
                   type="button"
                   onClick={() => setIsAddStockOpen(!isAddStockOpen)}
-                  className="px-4 py-2 bg-neutral-900 text-white text-xs font-bold rounded-none hover:bg-neutral-800 transition-colors cursor-pointer"
+                  className="px-4 py-2 bg-neutral-900 text-white text-xs font-bold rounded-xl hover:bg-neutral-800 transition-colors cursor-pointer"
                 >
                   {isAddStockOpen ? "Tutup Form" : "+ Tambah Barang / Produk"}
                 </button>
               </div>
 
               {isAddStockOpen && (
-                <form onSubmit={handleCreateStock} className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] space-y-4 text-xs">
+                <form onSubmit={handleCreateStock} className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] space-y-4 text-xs">
                   <h4 className="font-serif text-sm font-bold text-neutral-900 border-b border-neutral-100 pb-2">
                     Tambah Barang / Produk Baru (Otomatis Tampil di Kasir POS)
                   </h4>
@@ -5998,7 +6243,7 @@ export default function AdminDashboardPage() {
                         value={newStockForm.name}
                         onChange={(e) => setNewStockForm({ ...newStockForm, name: e.target.value })}
                         placeholder="Contoh: Monokrom Matte Clay 100g"
-                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                       />
                     </div>
                     <div>
@@ -6008,7 +6253,7 @@ export default function AdminDashboardPage() {
                       <select
                         value={newStockForm.category}
                         onChange={(e) => setNewStockForm({ ...newStockForm, category: e.target.value })}
-                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs bg-white focus:outline-none focus:border-neutral-900"
+                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs bg-white focus:outline-none focus:border-neutral-900"
                       >
                         <option value="Produk Styling">Produk Styling</option>
                         <option value="Perawatan">Perawatan</option>
@@ -6026,7 +6271,7 @@ export default function AdminDashboardPage() {
                         value={formatRibuan(newStockForm.price)}
                         onChange={(e) => setNewStockForm({ ...newStockForm, price: parseRibuan(e.target.value) })}
                         placeholder="65.000"
-                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs font-mono font-bold focus:outline-none focus:border-neutral-900"
+                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs font-mono font-bold focus:outline-none focus:border-neutral-900"
                       />
                     </div>
                   </div>
@@ -6041,7 +6286,7 @@ export default function AdminDashboardPage() {
                         min={0}
                         value={newStockForm.stock}
                         onChange={(e) => setNewStockForm({ ...newStockForm, stock: Number(e.target.value) })}
-                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                       />
                     </div>
                     <div>
@@ -6054,7 +6299,7 @@ export default function AdminDashboardPage() {
                         value={newStockForm.unit}
                         onChange={(e) => setNewStockForm({ ...newStockForm, unit: e.target.value })}
                         placeholder="Pcs / Botol / Box"
-                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                       />
                     </div>
                     {user.role === "super_admin" && (
@@ -6065,7 +6310,7 @@ export default function AdminDashboardPage() {
                         <select
                           value={newStockForm.branchId}
                           onChange={(e) => setNewStockForm({ ...newStockForm, branchId: e.target.value as "cabang1" | "cabang2" })}
-                          className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs bg-white focus:outline-none focus:border-neutral-900"
+                          className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs bg-white focus:outline-none focus:border-neutral-900"
                         >
                           <option value="cabang1">Studio 1 — Syeh Quro</option>
                           <option value="cabang2">Studio 2 — Telukjambe</option>
@@ -6077,13 +6322,13 @@ export default function AdminDashboardPage() {
                     <button
                       type="button"
                       onClick={() => setIsAddStockOpen(false)}
-                      className="px-4 py-2 border-2 border-neutral-950 rounded-none text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                      className="px-4 py-2 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
                     >
                       Batal
                     </button>
                     <button
                       type="submit"
-                      className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none text-xs font-bold cursor-pointer"
+                      className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-xs font-bold cursor-pointer"
                     >
                       Simpan Barang
                     </button>
@@ -6092,7 +6337,7 @@ export default function AdminDashboardPage() {
               )}
 
               {/* Stock Table */}
-              <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
@@ -6122,11 +6367,11 @@ export default function AdminDashboardPage() {
                             <td className="p-3.5">Rp {stk.price.toLocaleString("id-ID")}</td>
                             <td className="p-3.5">
                               {isLow ? (
-                                <span className="px-2 py-0.5 bg-rose-100 text-rose-800 rounded-none text-[10px] font-bold">
+                                <span className="px-2 py-0.5 bg-rose-100 text-rose-800 rounded-xl text-[10px] font-bold">
                                   Menipis (Min: {stk.minStock})
                                 </span>
                               ) : (
-                                <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-none text-[10px] font-bold">
+                                <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-xl text-[10px] font-bold">
                                   Aman
                                 </span>
                               )}
@@ -6135,7 +6380,7 @@ export default function AdminDashboardPage() {
                               <button
                                 type="button"
                                 onClick={() => handleAddStock(stk.id)}
-                                className="px-2.5 py-1 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 text-[11px] font-bold rounded-none border-2 border-neutral-950 transition-colors cursor-pointer"
+                                className="px-2.5 py-1 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 text-[11px] font-bold rounded-xl border-2 border-neutral-950 transition-colors cursor-pointer"
                               >
                                 + Stok
                               </button>
@@ -6156,7 +6401,7 @@ export default function AdminDashboardPage() {
           {activeTab === "kasbon" && (
             <div className="space-y-6">
               {/* Form Ajukan Kasbon Baru */}
-              <div className="bg-white p-6 rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+              <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                 <div className="flex items-center justify-between pb-4 border-b border-neutral-100 mb-4">
                   <div>
                     <h3 className="font-serif text-base font-bold text-neutral-900">Form Pengajuan Kasbon Capster</h3>
@@ -6164,7 +6409,7 @@ export default function AdminDashboardPage() {
                       Capster dapat mengajukan kasbon kebutuhan mendesak yang akan diproses persetujuannya oleh Super Admin
                     </p>
                   </div>
-                  <span className="text-xs px-2.5 py-1 bg-neutral-100 rounded-none text-neutral-700 font-bold">
+                  <span className="text-xs px-2.5 py-1 bg-neutral-100 rounded-xl text-neutral-700 font-bold">
                     Maks. Rp 1.000.000 / Bulan
                   </span>
                 </div>
@@ -6179,7 +6424,7 @@ export default function AdminDashboardPage() {
                       value={kasbonForm.capsterName}
                       onChange={(e) => setKasbonForm({ ...kasbonForm, capsterName: e.target.value })}
                       required
-                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 bg-neutral-50"
+                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-neutral-50"
                     />
                   </div>
 
@@ -6193,7 +6438,7 @@ export default function AdminDashboardPage() {
                       onChange={(e) => setKasbonForm({ ...kasbonForm, nominal: e.target.value })}
                       placeholder="Contoh: 300000"
                       required
-                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                     />
                   </div>
 
@@ -6207,14 +6452,14 @@ export default function AdminDashboardPage() {
                       onChange={(e) => setKasbonForm({ ...kasbonForm, reason: e.target.value })}
                       placeholder="Contoh: Keperluan perbaikan motor"
                       required
-                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                     />
                   </div>
 
                   <div className="sm:col-span-3 text-right mt-2">
                     <button
                       type="submit"
-                      className="px-6 py-2.5 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-bold uppercase tracking-wider rounded-none transition-colors cursor-pointer"
+                      className="px-6 py-2.5 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-bold uppercase tracking-wider rounded-xl transition-colors cursor-pointer"
                     >
                       Kirim Pengajuan Kasbon
                     </button>
@@ -6223,7 +6468,7 @@ export default function AdminDashboardPage() {
               </div>
 
               {/* Kasbon History Table & Approval Actions */}
-              <div className="bg-white rounded-none border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
                 <div className="p-5 border-b border-neutral-200 flex items-center justify-between">
                   <div>
                     <h3 className="font-serif text-base font-bold text-neutral-900">Riwayat &amp; Status Kasbon</h3>
@@ -6260,7 +6505,7 @@ export default function AdminDashboardPage() {
                           <td className="p-3.5 text-neutral-400">{k.date}</td>
                           <td className="p-3.5">
                             <span
-                              className={`px-2.5 py-0.5 rounded-none text-[10px] font-bold ${
+                              className={`px-2.5 py-0.5 rounded-xl text-[10px] font-bold ${
                                 k.status === "Disetujui"
                                   ? "bg-emerald-100 text-emerald-800"
                                   : k.status === "Menunggu"
@@ -6278,14 +6523,14 @@ export default function AdminDashboardPage() {
                                   <button
                                     type="button"
                                     onClick={() => handleUpdateKasbonStatus(k.id, "Disetujui")}
-                                    className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-none text-[10px] font-bold cursor-pointer"
+                                    className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[10px] font-bold cursor-pointer"
                                   >
                                     Setujui
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => handleUpdateKasbonStatus(k.id, "Ditolak")}
-                                    className="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-none text-[10px] font-bold cursor-pointer"
+                                    className="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-[10px] font-bold cursor-pointer"
                                   >
                                     Tolak 
                                   </button>
@@ -6316,7 +6561,7 @@ export default function AdminDashboardPage() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-none border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-md w-full p-4 relative animate-in fade-in zoom-in-95"
+            className="bg-white rounded-xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-md w-full p-4 relative animate-in fade-in zoom-in-95"
           >
             <div className="flex items-center justify-between pb-3 border-b border-neutral-200">
               <span className="font-serif font-bold text-sm text-neutral-900">
@@ -6329,7 +6574,7 @@ export default function AdminDashboardPage() {
                 
               </button>
             </div>
-            <div className="mt-3 aspect-video bg-black rounded-none overflow-hidden relative">
+            <div className="mt-3 aspect-video bg-black rounded-xl overflow-hidden relative">
               <img
                 src={previewPhotoModal}
                 alt="Foto Selfie Presensi"
@@ -6353,7 +6598,7 @@ export default function AdminDashboardPage() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-none border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-lg w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 relative animate-in fade-in zoom-in-95 duration-150 my-8"
+            className="bg-white rounded-xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-lg w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 relative animate-in fade-in zoom-in-95 duration-150 my-8"
           >
             <div className="flex items-center justify-between pb-3 border-b border-neutral-200">
               <div>
@@ -6386,7 +6631,7 @@ export default function AdminDashboardPage() {
                       setNewBookingForm({ ...newBookingForm, customerName: e.target.value })
                     }
                     placeholder="Contoh: Mas Satria"
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                   />
                 </div>
 
@@ -6402,7 +6647,7 @@ export default function AdminDashboardPage() {
                       setNewBookingForm({ ...newBookingForm, phone: e.target.value })
                     }
                     placeholder="Contoh: 0812-3456-7890"
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                   />
                 </div>
               </div>
@@ -6420,7 +6665,7 @@ export default function AdminDashboardPage() {
                         branchId: e.target.value as "cabang1" | "cabang2",
                       })
                     }
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
                   >
                     <option value="cabang1">Studio 1 — Syeh Quro</option>
                     <option value="cabang2">Studio 2 — Telukjambe</option>
@@ -6438,7 +6683,7 @@ export default function AdminDashboardPage() {
                     onChange={(e) =>
                       setNewBookingForm({ ...newBookingForm, serviceName: e.target.value })
                     }
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
                   >
                     <option value="Signature Haircut & Style">Signature Haircut & Style (Rp 70k)</option>
                     <option value="The Monokrom Full Treatment">The Monokrom Full Treatment (Rp 110k)</option>
@@ -6458,7 +6703,7 @@ export default function AdminDashboardPage() {
                     onChange={(e) =>
                       setNewBookingForm({ ...newBookingForm, capsterName: e.target.value })
                     }
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
                   >
                     {registeredCapsters
                       .filter((c) =>
@@ -6486,7 +6731,7 @@ export default function AdminDashboardPage() {
                     onChange={(e) =>
                       setNewBookingForm({ ...newBookingForm, bookingDate: e.target.value })
                     }
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                   />
                 </div>
 
@@ -6499,7 +6744,7 @@ export default function AdminDashboardPage() {
                     onChange={(e) =>
                       setNewBookingForm({ ...newBookingForm, bookingTime: e.target.value })
                     }
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
                   >
                     {[
                       "10:00 WIB",
@@ -6543,7 +6788,7 @@ export default function AdminDashboardPage() {
                     setNewBookingForm({ ...newBookingForm, notes: e.target.value })
                   }
                   placeholder="Contoh: Mau model comma hair, bawa foto referensi"
-                  className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                  className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                 />
               </div>
 
@@ -6551,13 +6796,13 @@ export default function AdminDashboardPage() {
                 <button
                   type="button"
                   onClick={() => setIsAddBookingOpen(false)}
-                  className="px-4 py-2 border-2 border-neutral-950 rounded-none text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                  className="px-4 py-2 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none text-xs font-bold cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+                  className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-xs font-bold cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
                 >
                   Simpan Jadwal Booking
                 </button>
@@ -6573,7 +6818,7 @@ export default function AdminDashboardPage() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-none border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-sm w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 relative animate-in fade-in zoom-in-95 duration-150 my-8"
+            className="bg-white rounded-xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-sm w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 relative animate-in fade-in zoom-in-95 duration-150 my-8"
           >
             {/* Close Button */}
             <button
@@ -6669,7 +6914,7 @@ export default function AdminDashboardPage() {
               </div>
               <div className="flex justify-between text-[11px] pt-1">
                 <span className="text-neutral-500">Metode Pembayaran:</span>
-                <span className="font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-none border border-emerald-200">
+                <span className="font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-xl border border-emerald-200">
                   {selectedReceipt.paymentMethod} (Lunas)
                 </span>
               </div>
@@ -6687,14 +6932,14 @@ export default function AdminDashboardPage() {
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="w-full py-2.5 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+                className="w-full py-2.5 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
               >
                 <span>Cetak Struk</span>
               </button>
               <button
                 type="button"
                 onClick={() => setSelectedReceipt(null)}
-                className="w-full py-2.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer border-2 border-neutral-950"
+                className="w-full py-2.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer border-2 border-neutral-950"
               >
                 Tutup
               </button>
@@ -6713,7 +6958,7 @@ export default function AdminDashboardPage() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-none border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-lg w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 relative animate-in fade-in zoom-in-95 my-8"
+            className="bg-white rounded-xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-lg w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 relative animate-in fade-in zoom-in-95 my-8"
           >
             {/* Close Button */}
             <button
@@ -6815,14 +7060,14 @@ export default function AdminDashboardPage() {
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="w-full py-2.5 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+                className="w-full py-2.5 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
               >
                 <span>Cetak Slip Gaji</span>
               </button>
               <button
                 type="button"
                 onClick={() => setSelectedPayrollSlip(null)}
-                className="w-full py-2.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer border-2 border-neutral-950"
+                className="w-full py-2.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer border-2 border-neutral-950"
               >
                 Tutup
               </button>
@@ -6841,7 +7086,7 @@ export default function AdminDashboardPage() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-none border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-lg w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 relative animate-in fade-in zoom-in-95 duration-150 my-8"
+            className="bg-white rounded-xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-lg w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 relative animate-in fade-in zoom-in-95 duration-150 my-8"
           >
             <div className="flex items-center justify-between pb-3 border-b border-neutral-200">
               <div>
@@ -6874,7 +7119,7 @@ export default function AdminDashboardPage() {
                       setNewPromoForm({ ...newPromoForm, code: e.target.value.toUpperCase() })
                     }
                     placeholder="Contoh: PROMOJUMAT"
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs font-mono font-bold uppercase focus:outline-none focus:border-neutral-900"
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs font-mono font-bold uppercase focus:outline-none focus:border-neutral-900"
                   />
                 </div>
 
@@ -6890,7 +7135,7 @@ export default function AdminDashboardPage() {
                       setNewPromoForm({ ...newPromoForm, title: e.target.value })
                     }
                     placeholder="Contoh: Diskon Khusus Weekend"
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                   />
                 </div>
               </div>
@@ -6908,7 +7153,7 @@ export default function AdminDashboardPage() {
                         type: e.target.value as "percentage" | "fixed",
                       })
                     }
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
                   >
                     <option value="percentage">Persentase (%)</option>
                     <option value="fixed">Nominal Tetap (Rp)</option>
@@ -6927,7 +7172,7 @@ export default function AdminDashboardPage() {
                     onChange={(e) =>
                       setNewPromoForm({ ...newPromoForm, discountValue: parseRibuan(e.target.value) })
                     }
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs font-mono font-bold focus:outline-none focus:border-neutral-900"
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs font-mono font-bold focus:outline-none focus:border-neutral-900"
                   />
                 </div>
 
@@ -6943,7 +7188,7 @@ export default function AdminDashboardPage() {
                       setNewPromoForm({ ...newPromoForm, minOrder: parseRibuan(e.target.value) })
                     }
                     placeholder="50.000"
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs font-mono font-bold focus:outline-none focus:border-neutral-900"
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs font-mono font-bold focus:outline-none focus:border-neutral-900"
                   />
                 </div>
               </div>
@@ -6961,7 +7206,7 @@ export default function AdminDashboardPage() {
                         branchId: e.target.value as "all" | "cabang1" | "cabang2",
                       })
                     }
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
                   >
                     <option value="all">Semua Cabang (Studio 1 &amp; 2)</option>
                     <option value="cabang1">Khusus Studio 1 (Syeh Quro)</option>
@@ -6980,7 +7225,7 @@ export default function AdminDashboardPage() {
                       setNewPromoForm({ ...newPromoForm, validUntil: e.target.value })
                     }
                     placeholder="Contoh: 31 Des 2026"
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-none text-xs focus:outline-none focus:border-neutral-900"
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                   />
                 </div>
               </div>
@@ -6989,13 +7234,13 @@ export default function AdminDashboardPage() {
                 <button
                   type="button"
                   onClick={() => setIsAddPromoModalOpen(false)}
-                  className="px-4 py-2 border-2 border-neutral-950 rounded-none text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                  className="px-4 py-2 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none text-xs font-bold cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+                  className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-xs font-bold cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
                 >
                   Terbitkan Voucher Promo
                 </button>
@@ -7016,7 +7261,7 @@ export default function AdminDashboardPage() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-none border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-2xl w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 relative animate-in fade-in zoom-in-95 my-8"
+            className="bg-white rounded-xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-2xl w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 relative animate-in fade-in zoom-in-95 my-8"
           >
             <div className="flex items-center justify-between pb-3 border-b border-neutral-200">
               <div>
@@ -7093,7 +7338,7 @@ export default function AdminDashboardPage() {
               <button
                 type="button"
                 onClick={() => setIsPayrollRecapOpen(false)}
-                className="px-4 py-2 border-2 border-neutral-950 rounded-none text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                className="px-4 py-2 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
               >
                 Tutup
               </button>
@@ -7103,7 +7348,7 @@ export default function AdminDashboardPage() {
                   window.print();
                   showToast("Menyiapkan dokumen cetak rekap payroll...");
                 }}
-                className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+                className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
               >
                 Cetak Dokumen
               </button>
@@ -7123,7 +7368,7 @@ export default function AdminDashboardPage() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-none border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-md w-full p-6 text-neutral-950 font-sans relative my-8"
+            className="bg-white rounded-xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-md w-full p-6 text-neutral-950 font-sans relative my-8"
           >
             <div className="flex items-center justify-between pb-3 border-b-2 border-neutral-950">
               <div>
@@ -7195,7 +7440,7 @@ export default function AdminDashboardPage() {
                     updateBookingStatus(selectedBookingDetail.id, "Terkonfirmasi");
                     setSelectedBookingDetail(null);
                   }}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white border-2 border-neutral-950 rounded-none text-xs font-extrabold uppercase cursor-pointer shadow-[2px_2px_0px_#0a0a0a]"
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white border-2 border-neutral-950 rounded-xl text-xs font-extrabold uppercase cursor-pointer shadow-[2px_2px_0px_#0a0a0a]"
                 >
                   Konfirmasi (ACC)
                 </button>
@@ -7216,7 +7461,7 @@ export default function AdminDashboardPage() {
                       },
                     });
                   }}
-                  className="px-4 py-2 bg-rose-100 hover:bg-rose-200 text-rose-800 border-2 border-neutral-950 rounded-none text-xs font-extrabold uppercase cursor-pointer"
+                  className="px-4 py-2 bg-rose-100 hover:bg-rose-200 text-rose-800 border-2 border-neutral-950 rounded-xl text-xs font-extrabold uppercase cursor-pointer"
                 >
                   Batalkan
                 </button>
@@ -7224,7 +7469,7 @@ export default function AdminDashboardPage() {
               <button
                 type="button"
                 onClick={() => setSelectedBookingDetail(null)}
-                className="px-4 py-2 bg-neutral-950 text-white border-2 border-neutral-950 rounded-none text-xs font-bold uppercase cursor-pointer"
+                className="px-4 py-2 bg-neutral-950 text-white border-2 border-neutral-950 rounded-xl text-xs font-bold uppercase cursor-pointer"
               >
                 Tutup
               </button>
@@ -7238,7 +7483,7 @@ export default function AdminDashboardPage() {
       ========================================================================= */}
       {toastMessage && (
         <div
-          className={`fixed top-5 right-5 z-[60] px-4 py-3 rounded-none shadow-xl border text-xs font-bold flex items-center gap-3 animate-in fade-in slide-in-from-top-2 duration-200 ${
+          className={`fixed top-5 right-5 z-[60] px-4 py-3 rounded-xl shadow-xl border text-xs font-bold flex items-center gap-3 animate-in fade-in slide-in-from-top-2 duration-200 ${
             toastMessage.type === "success"
               ? "bg-neutral-950 text-white border-neutral-800"
               : "bg-rose-600 text-white border-rose-500"
@@ -7270,7 +7515,7 @@ export default function AdminDashboardPage() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-none border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-sm w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 animate-in fade-in zoom-in-95 duration-150"
+            className="bg-white rounded-xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-sm w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 animate-in fade-in zoom-in-95 duration-150"
           >
             <h3 className="font-serif text-base font-bold text-neutral-900">
               {confirmModal.title}
@@ -7282,14 +7527,14 @@ export default function AdminDashboardPage() {
               <button
                 type="button"
                 onClick={() => setConfirmModal(null)}
-                className="px-4 py-2 border-2 border-neutral-950 rounded-none text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                className="px-4 py-2 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
               >
                 Batal
               </button>
               <button
                 type="button"
                 onClick={confirmModal.onConfirm}
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-none border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
               >
                 Ya, Hapus
               </button>

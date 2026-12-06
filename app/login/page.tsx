@@ -207,7 +207,7 @@ export default function LoginPage() {
           {/* Feedback Status Alert */}
           {statusMessage.type && (
             <div
-              className={`mb-4 sm:mb-5 p-3 text-xs border rounded-none flex items-start gap-2.5 ${
+              className={`mb-4 sm:mb-5 p-3 text-xs border rounded-xl flex items-start gap-2.5 ${
                 statusMessage.type === "success"
                   ? "bg-emerald-50 text-emerald-800 border-emerald-300"
                   : statusMessage.type === "error"
@@ -240,7 +240,7 @@ export default function LoginPage() {
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="admin@monokrom.studio"
                   required
-                  className="w-full px-3.5 py-3 sm:py-3.5 bg-neutral-50/70 border border-neutral-300 text-xs sm:text-sm text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:border-neutral-900 focus:bg-white rounded-none transition-all"
+                  className="w-full px-3.5 py-3 sm:py-3.5 bg-neutral-50/70 border border-neutral-300 text-xs sm:text-sm text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:border-neutral-900 focus:bg-white rounded-xl transition-all"
                 />
                 <div className="absolute right-3.5 top-1/2 -translate-y-1/2 text-neutral-400 pointer-events-none">
                   <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -282,7 +282,7 @@ export default function LoginPage() {
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••••••"
                   required
-                  className="w-full px-3.5 py-3 sm:py-3.5 bg-neutral-50/70 border border-neutral-300 text-xs sm:text-sm text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:border-neutral-900 focus:bg-white rounded-none transition-all pr-12"
+                  className="w-full px-3.5 py-3 sm:py-3.5 bg-neutral-50/70 border border-neutral-300 text-xs sm:text-sm text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:border-neutral-900 focus:bg-white rounded-xl transition-all pr-12"
                 />
                 <button
                   type="button"
@@ -326,7 +326,7 @@ export default function LoginPage() {
                   type="checkbox"
                   checked={rememberMe}
                   onChange={(e) => setRememberMe(e.target.checked)}
-                  className="w-4 h-4 accent-neutral-900 rounded-none cursor-pointer"
+                  className="w-4 h-4 accent-neutral-900 rounded-xl cursor-pointer"
                 />
                 <span className="text-xs text-neutral-600">Ingat sesi saya</span>
               </label>

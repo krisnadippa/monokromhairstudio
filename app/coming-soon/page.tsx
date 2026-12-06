@@ -100,7 +100,7 @@ export default function ComingSoonPage() {
             href="https://maps.app.goo.gl/DkHWcr5at7KUSmh56?g_st=ic"
             target="_blank"
             rel="noopener noreferrer"
-            className="px-6 sm:px-8 py-3 bg-neutral-900 text-white text-xs uppercase tracking-[0.2em] font-medium hover:bg-neutral-800 active:scale-95 transition-all shadow-sm rounded-none border border-neutral-900 text-center min-w-[120px] sm:min-w-[140px]"
+            className="px-6 sm:px-8 py-3 bg-neutral-900 text-white text-xs uppercase tracking-[0.2em] font-medium hover:bg-neutral-800 active:scale-95 transition-all shadow-sm rounded-xl border border-neutral-900 text-center min-w-[120px] sm:min-w-[140px]"
           >
             CABANG 1
           </a>
@@ -108,7 +108,7 @@ export default function ComingSoonPage() {
             href="https://maps.app.goo.gl/iy3XtNkwZYRsdbW76?g_st=ic"
             target="_blank"
             rel="noopener noreferrer"
-            className="px-6 sm:px-8 py-3 bg-white text-neutral-900 text-xs uppercase tracking-[0.2em] font-medium hover:bg-neutral-100 active:scale-95 transition-all shadow-sm rounded-none border border-neutral-900 text-center min-w-[120px] sm:min-w-[140px]"
+            className="px-6 sm:px-8 py-3 bg-white text-neutral-900 text-xs uppercase tracking-[0.2em] font-medium hover:bg-neutral-100 active:scale-95 transition-all shadow-sm rounded-xl border border-neutral-900 text-center min-w-[120px] sm:min-w-[140px]"
           >
             CABANG 2
           </a>
@@ -118,7 +118,7 @@ export default function ComingSoonPage() {
             rel="noopener noreferrer"
             title="Instagram Resmi @monokromhairstudio"
             aria-label="Instagram Monokrom Hair Studio"
-            className="w-[42px] h-[42px] bg-neutral-900 text-white hover:bg-neutral-800 active:scale-95 transition-all shadow-sm rounded-none border border-neutral-900 flex items-center justify-center group flex-shrink-0"
+            className="w-[42px] h-[42px] bg-neutral-900 text-white hover:bg-neutral-800 active:scale-95 transition-all shadow-sm rounded-xl border border-neutral-900 flex items-center justify-center group flex-shrink-0"
           >
             <svg
               className="w-4 h-4 fill-none stroke-current stroke-[2] group-hover:scale-110 transition-transform"

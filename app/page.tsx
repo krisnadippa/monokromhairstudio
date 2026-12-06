@@ -1094,7 +1094,7 @@ export default function LandingPage() {
                         setSelectedBranch("cabang1");
                         triggerSummaryUpdate();
                       }}
-                      className={`p-5 border cursor-pointer transition-all relative ${
+                      className={`p-5 border rounded-xl cursor-pointer transition-all relative ${
                         selectedBranch === "cabang1"
                           ? "border-neutral-900 bg-neutral-900 text-white shadow-[4px_4px_0px_#0a0a0a]"
                           : "border-neutral-200 bg-white text-neutral-800 hover:border-neutral-400"
@@ -1102,7 +1102,7 @@ export default function LandingPage() {
                     >
                       <div className="flex items-center justify-between">
                         <span
-                          className={`text-[10px] uppercase tracking-widest px-2 py-0.5 font-bold ${
+                          className={`text-[10px] uppercase tracking-widest px-2 py-0.5 rounded-lg font-bold ${
                             selectedBranch === "cabang1"
                               ? "bg-white text-neutral-900"
                               : "bg-neutral-100 text-neutral-600"
@@ -1152,7 +1152,7 @@ export default function LandingPage() {
                         setSelectedBranch("cabang2");
                         triggerSummaryUpdate();
                       }}
-                      className={`p-5 border cursor-pointer transition-all relative ${
+                      className={`p-5 border rounded-xl cursor-pointer transition-all relative ${
                         selectedBranch === "cabang2"
                           ? "border-neutral-900 bg-neutral-900 text-white shadow-[4px_4px_0px_#0a0a0a]"
                           : "border-neutral-200 bg-white text-neutral-800 hover:border-neutral-400"
@@ -1160,7 +1160,7 @@ export default function LandingPage() {
                     >
                       <div className="flex items-center justify-between">
                         <span
-                          className={`text-[10px] uppercase tracking-widest px-2 py-0.5 font-bold ${
+                          className={`text-[10px] uppercase tracking-widest px-2 py-0.5 rounded-lg font-bold ${
                             selectedBranch === "cabang2"
                               ? "bg-white text-neutral-900"
                               : "bg-neutral-100 text-neutral-600"
@@ -1267,7 +1267,7 @@ export default function LandingPage() {
                             setSelectedService(srv.id);
                             triggerSummaryUpdate();
                           }}
-                          className={`p-4 border transition-all cursor-pointer flex flex-col justify-between ${
+                          className={`p-4 border rounded-xl transition-all cursor-pointer flex flex-col justify-between ${
                             isSelected
                               ? "border-neutral-900 bg-neutral-900 text-white shadow-[3px_3px_0px_#0a0a0a]"
                               : "border-neutral-200 bg-white text-neutral-800 hover:border-neutral-400"
@@ -1279,7 +1279,7 @@ export default function LandingPage() {
                                 {srv.name}
                               </h4>
                               <span
-                                className={`text-[10px] px-2 py-0.5 uppercase tracking-wider font-medium flex-shrink-0 ${
+                                className={`text-[10px] px-2 py-0.5 rounded-lg uppercase tracking-wider font-medium flex-shrink-0 ${
                                   isSelected ? "bg-white/20 text-white" : "bg-neutral-100 text-neutral-600"
                                 }`}
                               >
@@ -1465,7 +1465,7 @@ export default function LandingPage() {
                         <label className="text-[11px] uppercase tracking-widest font-extrabold text-neutral-950">
                           Pilih Slot Jam Kunjungan:
                         </label>
-                        <span className="text-[10px] font-mono font-bold px-2 py-0.5 bg-neutral-950 text-white">
+                        <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-lg bg-neutral-950 text-white">
                           MAX {maxSlotCapacity} BOOKING / JAM
                         </span>
                       </div>
@@ -1573,7 +1573,7 @@ export default function LandingPage() {
               <div className="lg:col-span-4 lg:sticky lg:top-8 self-start z-20">
                 <div
                   id="booking-summary-card"
-                  className={`bg-neutral-900 text-white p-6 sm:p-8 border border-neutral-900 shadow-xl transition-all duration-300 ${
+                  className={`bg-neutral-900 text-white p-6 sm:p-8 border border-neutral-900 rounded-xl shadow-xl transition-all duration-300 ${
                     isUpdated ? "ring-2 ring-white/60 scale-[1.01]" : ""
                   }`}
                 >
@@ -1639,7 +1639,7 @@ export default function LandingPage() {
                   <div className="mt-6">
                     <button
                       type="submit"
-                      className="w-full py-4 bg-white text-neutral-900 text-xs sm:text-sm uppercase tracking-[0.25em] font-bold hover:bg-neutral-200 active:scale-95 transition-all shadow-[4px_4px_0px_#0a0a0a] cursor-pointer text-center flex items-center justify-center gap-2"
+                      className="w-full py-4 bg-white text-neutral-900 rounded-xl text-xs sm:text-sm uppercase tracking-[0.25em] font-bold hover:bg-neutral-200 active:scale-95 transition-all shadow-[4px_4px_0px_#0a0a0a] cursor-pointer text-center flex items-center justify-center gap-2"
                     >
                       <span>KONFIRMASI VIA WHATSAPP</span>
                       <span>↗</span>
@@ -1651,7 +1651,7 @@ export default function LandingPage() {
                 </div>
 
                 {/* Studio Hours & Contact Info Card */}
-                <div className="mt-4 p-5 bg-white border-2 border-neutral-950 text-xs text-neutral-700 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="mt-4 p-5 bg-white border-2 border-neutral-950 rounded-xl text-xs text-neutral-700 shadow-[4px_4px_0px_#0a0a0a]">
                   <div className="flex items-center gap-2 font-semibold uppercase tracking-wider mb-2 text-neutral-900">
                     <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path

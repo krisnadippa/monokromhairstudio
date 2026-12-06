@@ -10,7 +10,7 @@ export async function GET() {
     if (session?.role === "super_admin") {
       const rows = await sql`
         SELECT id, name, branch_id, branch_name, role, username, nik_ktp, address, phone,
-               base_monthly_pay, service_commission_rate, product_commission_rate
+               base_monthly_pay, service_commission_rate, product_commission_rate, treatment_commissions
         FROM capsters
         ORDER BY id ASC
       `;
@@ -29,6 +29,11 @@ export async function GET() {
           baseMonthlyPay: r.base_monthly_pay,
           serviceCommissionRate: r.service_commission_rate,
           productCommissionRate: r.product_commission_rate,
+          treatmentCommissions: Array.isArray(r.treatment_commissions)
+            ? r.treatment_commissions
+            : typeof r.treatment_commissions === "string"
+            ? JSON.parse(r.treatment_commissions)
+            : [],
         })),
       });
     }
@@ -73,15 +78,16 @@ export async function POST(req: Request) {
     const username = String(body.username || "").trim().toLowerCase();
     const rawPassword = String(body.password || `${username}123`).trim();
     const hashedPassword = hashPassword(rawPassword);
+    const treatmentCommissions = Array.isArray(body.treatmentCommissions) ? body.treatmentCommissions : [];
 
     await sql`
       INSERT INTO capsters (
         id, name, branch_id, branch_name, role, username, password,
-        nik_ktp, address, phone, base_monthly_pay, service_commission_rate, product_commission_rate
+        nik_ktp, address, phone, base_monthly_pay, service_commission_rate, product_commission_rate, treatment_commissions
       ) VALUES (
         ${id}, ${name}, ${branchId}, ${branchName}, ${role}, ${username}, ${hashedPassword},
         ${String(body.nikKtp || "")}, ${String(body.address || "")}, ${String(body.phone || "")},
-        ${Number(body.baseMonthlyPay) || 1300000}, ${Number(body.serviceCommissionRate) || 40}, ${Number(body.productCommissionRate) || 10}
+        ${Number(body.baseMonthlyPay) || 1300000}, ${Number(body.serviceCommissionRate) || 40}, ${Number(body.productCommissionRate) || 10}, ${JSON.stringify(treatmentCommissions)}::jsonb
       )
       ON CONFLICT (id) DO UPDATE SET
         name = EXCLUDED.name,
@@ -93,7 +99,8 @@ export async function POST(req: Request) {
         phone = EXCLUDED.phone,
         base_monthly_pay = EXCLUDED.base_monthly_pay,
         service_commission_rate = EXCLUDED.service_commission_rate,
-        product_commission_rate = EXCLUDED.product_commission_rate
+        product_commission_rate = EXCLUDED.product_commission_rate,
+        treatment_commissions = EXCLUDED.treatment_commissions
     `;
 
     return NextResponse.json({ ok: true });

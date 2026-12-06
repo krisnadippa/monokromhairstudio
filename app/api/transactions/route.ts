@@ -18,6 +18,7 @@ export async function POST(req: Request) {
     const branchName = branchId === "cabang1" ? "Studio 1 — Syeh Quro" : "Studio 2 — Telukjambe";
     const customerName = String(body.customerName || "Pelanggan Studio").trim();
     const customerPhone = String(body.customerPhone || "").trim();
+    const redeemLoyaltyFree = Boolean(body.redeemLoyaltyFree);
     const capsterName = String(body.capsterName || "").trim();
     const items = Array.isArray(body.items) ? body.items : [];
     const totalAmount = Number(body.totalAmount) || 0;
@@ -60,16 +61,29 @@ export async function POST(req: Request) {
     // Auto-stamp loyalty customer if phone number is provided
     if (customerPhone && customerPhone !== "-") {
       const custId = `CUST-${Date.now().toString().slice(-6)}`;
-      await sql`
-        INSERT INTO customers (id, name, phone, branch_id, stamps_count, total_spent, last_visit_at)
-        VALUES (${custId}, ${customerName}, ${customerPhone}, ${branchId}, 1, ${totalAmount}, NOW())
-        ON CONFLICT (phone) DO UPDATE SET
-          name = EXCLUDED.name,
-          branch_id = EXCLUDED.branch_id,
-          stamps_count = customers.stamps_count + 1,
-          total_spent = customers.total_spent + EXCLUDED.total_spent,
-          last_visit_at = NOW()
-      `;
+      if (redeemLoyaltyFree) {
+        await sql`
+          INSERT INTO customers (id, name, phone, branch_id, stamps_count, total_spent, last_visit_at)
+          VALUES (${custId}, ${customerName}, ${customerPhone}, ${branchId}, 0, ${totalAmount}, NOW())
+          ON CONFLICT (phone) DO UPDATE SET
+            name = EXCLUDED.name,
+            branch_id = EXCLUDED.branch_id,
+            stamps_count = 0,
+            total_spent = customers.total_spent + EXCLUDED.total_spent,
+            last_visit_at = NOW()
+        `;
+      } else {
+        await sql`
+          INSERT INTO customers (id, name, phone, branch_id, stamps_count, total_spent, last_visit_at)
+          VALUES (${custId}, ${customerName}, ${customerPhone}, ${branchId}, 1, ${totalAmount}, NOW())
+          ON CONFLICT (phone) DO UPDATE SET
+            name = EXCLUDED.name,
+            branch_id = EXCLUDED.branch_id,
+            stamps_count = customers.stamps_count + 1,
+            total_spent = customers.total_spent + EXCLUDED.total_spent,
+            last_visit_at = NOW()
+        `;
+      }
     }
 
     return NextResponse.json({ ok: true, id, invoiceNo });

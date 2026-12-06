@@ -63,6 +63,7 @@ export interface RegisteredCapster {
   baseMonthlyPay?: number;
   serviceCommissionRate?: number;
   productCommissionRate?: number;
+  treatmentCommissions?: { serviceName: string; type: "percent" | "fixed"; value: number }[];
 }
 
 interface PosCartItem {
@@ -301,12 +302,15 @@ export default function AdminDashboardPage() {
     }[]
   >([]);
   const [customerSearchQuery, setCustomerSearchQuery] = useState("");
+  const [redeemLoyaltyFree, setRedeemLoyaltyFree] = useState(false);
   const [studioSettings, setStudioSettings] = useState<{
     attendanceStartTime: string;
     attendanceEndTime: string;
+    loyaltyTargetCuts: number;
   }>({
     attendanceStartTime: "10:00",
     attendanceEndTime: "21:00",
+    loyaltyTargetCuts: 6,
   });
   const [isSavingSettings, setIsSavingSettings] = useState(false);
 
@@ -414,7 +418,20 @@ export default function AdminDashboardPage() {
     }
   }
 
-  const finalTotalCart = Math.max(0, totalCart - promoDiscountAmount);
+  const cleanPosPhone = customerPhone.replace(/\D/g, "");
+  const matchedLoyaltyCustomer =
+    cleanPosPhone.length >= 6
+      ? customerList.find((c) => c.phone.replace(/\D/g, "") === cleanPosPhone) || null
+      : null;
+  const loyaltyTarget = Math.max(1, studioSettings.loyaltyTargetCuts || 6);
+  const loyaltyEligible = Boolean(matchedLoyaltyCustomer && matchedLoyaltyCustomer.stampsCount >= loyaltyTarget);
+  const firstServiceInCart = cart.find((i) => i.type === "service") || cart[0];
+  const loyaltyDiscountAmount =
+    loyaltyEligible && redeemLoyaltyFree && firstServiceInCart
+      ? Math.min(firstServiceInCart.price, Math.max(0, totalCart - promoDiscountAmount))
+      : 0;
+
+  const finalTotalCart = Math.max(0, totalCart - promoDiscountAmount - loyaltyDiscountAmount);
 
   const handleApplyPromo = () => {
     setPromoFeedback({ type: null, text: "" });
@@ -605,7 +622,7 @@ export default function AdminDashboardPage() {
     const isOvertime = currentTotalMin < startTotalMin || currentTotalMin >= endTotalMin;
     const timeStr = `Hari ini, ${now.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })} WIB`;
 
-    const discount = promoDiscountAmount;
+    const discount = promoDiscountAmount + loyaltyDiscountAmount;
     const finalAmount = finalTotalCart;
 
     const groupedItems = Object.values(
@@ -628,7 +645,11 @@ export default function AdminDashboardPage() {
       items: groupedItems,
       totalAmount: finalAmount,
       discountAmount: discount > 0 ? discount : undefined,
-      promoCode: appliedPromo ? appliedPromo.code : undefined,
+      promoCode: appliedPromo
+        ? appliedPromo.code
+        : loyaltyDiscountAmount > 0
+        ? "LOYALTY-6X-GRATIS"
+        : undefined,
       isOvertime,
       paymentMethod: paymentMethod,
       status: "Lunas",
@@ -651,6 +672,7 @@ export default function AdminDashboardPage() {
       body: JSON.stringify({
         ...newTrx,
         customerPhone: customerPhone.trim(),
+        redeemLoyaltyFree: loyaltyEligible && redeemLoyaltyFree,
       }),
     })
       .then(() => refreshWorkspaceFromDb())
@@ -658,11 +680,12 @@ export default function AdminDashboardPage() {
     setPosSuccessMsg(
       `Transaksi Berhasil! [${receiptNo}] Total: Rp ${finalAmount.toLocaleString("id-ID")} (${paymentMethod})${
         appliedPromo ? ` - Diskon Voucher ${appliedPromo.code}: Rp ${discount.toLocaleString("id-ID")}` : ""
-      }`
+      }${loyaltyDiscountAmount > 0 ? " (Klaim Gratis Cukur Loyalty 6x - Cap Reset ke 0)" : ""}`
     );
     setCart([]);
     setCustomerName("");
     setCustomerPhone("");
+    setRedeemLoyaltyFree(false);
     setAppliedPromo(null);
     setPromoCodeInput("");
     setPromoFeedback({ type: null, text: "" });
@@ -1138,6 +1161,7 @@ export default function AdminDashboardPage() {
     baseMonthlyPay: 1300000,
     serviceCommissionRate: 40,
     productCommissionRate: 10,
+    treatmentCommissions: [] as { serviceName: string; type: "percent" | "fixed"; value: number }[],
   });
   const [createdCapsterCredential, setCreatedCapsterCredential] = useState<RegisteredCapster | null>(null);
 
@@ -1183,6 +1207,7 @@ export default function AdminDashboardPage() {
       baseMonthlyPay: 1300000,
       serviceCommissionRate: 40,
       productCommissionRate: 10,
+      treatmentCommissions: [],
     });
     setCapsterPageMode("form");
   };
@@ -1199,6 +1224,7 @@ export default function AdminDashboardPage() {
       baseMonthlyPay: c.baseMonthlyPay || 1300000,
       serviceCommissionRate: c.serviceCommissionRate || 40,
       productCommissionRate: c.productCommissionRate || 10,
+      treatmentCommissions: Array.isArray(c.treatmentCommissions) ? c.treatmentCommissions : [],
     });
     setCapsterPageMode("form");
   };
@@ -1231,6 +1257,7 @@ export default function AdminDashboardPage() {
               baseMonthlyPay: Number(newCapsterForm.baseMonthlyPay) || 1300000,
               serviceCommissionRate: Number(newCapsterForm.serviceCommissionRate) || 40,
               productCommissionRate: Number(newCapsterForm.productCommissionRate) || 10,
+              treatmentCommissions: newCapsterForm.treatmentCommissions || [],
             }
           : c
       );
@@ -1277,6 +1304,7 @@ export default function AdminDashboardPage() {
       baseMonthlyPay: Number(newCapsterForm.baseMonthlyPay) || 1300000,
       serviceCommissionRate: Number(newCapsterForm.serviceCommissionRate) || 40,
       productCommissionRate: Number(newCapsterForm.productCommissionRate) || 10,
+      treatmentCommissions: newCapsterForm.treatmentCommissions || [],
     };
 
     try {
@@ -3642,6 +3670,7 @@ export default function AdminDashboardPage() {
                       onChange={(e) => {
                         const val = e.target.value;
                         setCustomerPhone(val);
+                        setRedeemLoyaltyFree(false);
                         const clean = val.replace(/\D/g, "");
                         if (clean.length >= 8) {
                           const found = customerList.find((c) => c.phone.replace(/\D/g, "") === clean);
@@ -3653,20 +3682,61 @@ export default function AdminDashboardPage() {
                       placeholder="Contoh: 081234567890"
                       className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                     />
-                    {customerPhone.replace(/\D/g, "").length >= 6 && (() => {
-                      const clean = customerPhone.replace(/\D/g, "");
-                      const matched = customerList.find((c) => c.phone.replace(/\D/g, "") === clean);
-                      return matched ? (
-                        <div className="mt-1.5 px-2.5 py-1.5 bg-emerald-50 border border-emerald-300 rounded-xl text-[11px] font-bold text-emerald-800 flex items-center justify-between">
-                          <span>Member: {matched.name}</span>
-                          <span>Sudah Cukur {matched.stampsCount}x (Cap Otomatis)</span>
-                        </div>
+                    {cleanPosPhone.length >= 6 && (
+                      matchedLoyaltyCustomer ? (
+                        matchedLoyaltyCustomer.stampsCount >= loyaltyTarget ? (
+                          <div className="mt-2 p-3 bg-amber-50 border-2 border-neutral-950 rounded-xl space-y-2">
+                            <div className="flex items-center justify-between text-[11px] font-bold text-neutral-950">
+                              <span>Member: {matchedLoyaltyCustomer.name}</span>
+                              <span className="px-2 py-0.5 bg-neutral-950 text-white rounded-xl">
+                                {matchedLoyaltyCustomer.stampsCount} / {loyaltyTarget} Cap
+                              </span>
+                            </div>
+                            <p className="text-[11px] font-bold text-amber-900">
+                              Customer bisa mendapatkan GRATIS CUKUR di checkout ini! Pilih opsi:
+                            </p>
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setRedeemLoyaltyFree(true)}
+                                className={`py-1.5 px-2 rounded-xl border-2 border-neutral-950 text-[10px] font-bold cursor-pointer transition-all ${
+                                  redeemLoyaltyFree
+                                    ? "bg-neutral-950 text-white"
+                                    : "bg-white text-neutral-900 hover:bg-neutral-100"
+                                }`}
+                              >
+                                Ambil Gratis Cukur
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setRedeemLoyaltyFree(false)}
+                                className={`py-1.5 px-2 rounded-xl border-2 border-neutral-950 text-[10px] font-bold cursor-pointer transition-all ${
+                                  !redeemLoyaltyFree
+                                    ? "bg-neutral-950 text-white"
+                                    : "bg-white text-neutral-900 hover:bg-neutral-100"
+                                }`}
+                              >
+                                Keep (Next Treatment)
+                              </button>
+                            </div>
+                            {redeemLoyaltyFree && (
+                              <p className="text-[10px] text-emerald-700 font-semibold">
+                                Gratis cukur diterapkan. Setelah bayar, cap loyalty otomatis kembali ke 0.
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="mt-1.5 px-2.5 py-1.5 bg-emerald-50 border border-emerald-300 rounded-xl text-[11px] font-bold text-emerald-800 flex items-center justify-between">
+                            <span>Member: {matchedLoyaltyCustomer.name}</span>
+                            <span>{matchedLoyaltyCustomer.stampsCount} / {loyaltyTarget} Cap (kurang {loyaltyTarget - matchedLoyaltyCustomer.stampsCount}x)</span>
+                          </div>
+                        )
                       ) : (
                         <div className="mt-1.5 px-2.5 py-1.5 bg-neutral-100 border border-neutral-300 rounded-xl text-[11px] text-neutral-600">
                           Nomor baru — otomatis tercatat di Manajemen Customer &amp; dapat 1 cap saat bayar.
                         </div>
-                      );
-                    })()}
+                      )
+                    )}
                   </div>
 
                   <div>
@@ -3825,6 +3895,12 @@ export default function AdminDashboardPage() {
                       <div className="flex items-center justify-between text-emerald-600 font-medium">
                         <span>Diskon Promo ({appliedPromo?.code}):</span>
                         <span>-Rp {promoDiscountAmount.toLocaleString("id-ID")}</span>
+                      </div>
+                    )}
+                    {loyaltyDiscountAmount > 0 && (
+                      <div className="flex items-center justify-between text-amber-700 font-bold">
+                        <span>Gratis Cukur Loyalty (6x Cap):</span>
+                        <span>-Rp {loyaltyDiscountAmount.toLocaleString("id-ID")}</span>
                       </div>
                     )}
                     <div className="flex items-center justify-between text-sm font-bold text-neutral-900 pt-1.5 border-t border-neutral-100">
@@ -5138,7 +5214,25 @@ export default function AdminDashboardPage() {
                       .reduce((sum, t) => sum + t.totalAmount, 0);
                     const serviceComm = Math.round(capsterOvertimeOmset * ((c.serviceCommissionRate || 40) / 100));
                     const prodComm = 0;
-                    const totalComm = serviceComm + prodComm;
+                    const treatmentRules = Array.isArray(c.treatmentCommissions) ? c.treatmentCommissions : [];
+                    const treatmentComm = transactions
+                      .filter((t) => t.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && t.status === "Lunas")
+                      .reduce((sum, t) => {
+                        const trxTreatSum = (t.items || []).reduce((itemAcc, item) => {
+                          const rule = treatmentRules.find(
+                            (r) =>
+                              item.name.toLowerCase().includes(r.serviceName.toLowerCase()) ||
+                              r.serviceName.toLowerCase().includes(item.name.toLowerCase())
+                          );
+                          if (!rule) return itemAcc;
+                          if (rule.type === "fixed") {
+                            return itemAcc + (Number(rule.value) || 0) * (Number(item.quantity) || 1);
+                          }
+                          return itemAcc + Math.round(((Number(item.price) || 0) * (Number(item.quantity) || 1) * (Number(rule.value) || 0)) / 100);
+                        }, 0);
+                        return sum + trxTreatSum;
+                      }, 0);
+                    const totalComm = serviceComm + prodComm + treatmentComm;
                     const approvedKasbon = kasbonList
                       .filter(k => k.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && k.status === "Disetujui")
                       .reduce((sum, k) => sum + k.nominal, 0);
@@ -5168,8 +5262,8 @@ export default function AdminDashboardPage() {
                               <span className="font-medium text-amber-700">Rp {serviceComm.toLocaleString("id-ID")}</span>
                             </div>
                             <div className="flex justify-between text-neutral-600">
-                              <span>Insentif Penjualan Produk (10%):</span>
-                              <span className="font-medium text-emerald-700">Rp {prodComm.toLocaleString("id-ID")}</span>
+                              <span>Komisi Treatment (Per Kepala &amp; %):</span>
+                              <span className="font-medium text-emerald-700">Rp {treatmentComm.toLocaleString("id-ID")}</span>
                             </div>
                             {approvedKasbon > 0 && (
                               <div className="flex justify-between text-rose-600 font-medium">
@@ -5205,6 +5299,7 @@ export default function AdminDashboardPage() {
                                   productCount: 8,
                                   productOmset: prodComm / 0.1,
                                   productCommission: prodComm,
+                                  treatmentCommission: treatmentComm,
                                   totalCommission: totalComm,
                                   kasbonDeduction: approvedKasbon,
                                 });
@@ -5459,12 +5554,40 @@ export default function AdminDashboardPage() {
                     </div>
                   </div>
 
+                    <div className="p-4 bg-neutral-50 border-2 border-neutral-950 rounded-xl">
+                      <label className="block text-[11px] uppercase tracking-wider font-bold text-neutral-800 mb-1.5">
+                        Target Loyalty Card (Gratis 1x Cukur Setelah X Kali)
+                      </label>
+                      <div className="flex items-center gap-3">
+                        <input
+                          type="number"
+                          min={1}
+                          max={50}
+                          value={studioSettings.loyaltyTargetCuts}
+                          onChange={(e) =>
+                            setStudioSettings((prev) => ({
+                              ...prev,
+                              loyaltyTargetCuts: Math.max(1, Number(e.target.value) || 1),
+                            }))
+                          }
+                          required
+                          className="w-32 px-3.5 py-2.5 bg-white border-2 border-neutral-950 rounded-xl text-sm font-mono font-bold text-neutral-950 focus:outline-none"
+                        />
+                        <span className="text-xs font-bold text-neutral-700">
+                          kali cukur = Gratis 1x cukur (lalu reset ke 0)
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-neutral-500 mt-2">
+                        Saat customer mencapai <strong className="text-neutral-900">{studioSettings.loyaltyTargetCuts}x cap</strong>, kasir POS otomatis mendapat notifikasi penawaran gratis cukur.
+                      </p>
+                    </div>
+
                   <div className="p-4 bg-neutral-950 text-white rounded-xl border-2 border-neutral-950 text-xs space-y-1">
                     <div className="font-bold uppercase tracking-wider text-neutral-300 text-[10px]">
                       Ringkasan Aturan Aktif
                     </div>
                     <div>
-                      Jam Operasional Normal: <span className="font-mono font-bold">{studioSettings.attendanceStartTime} - {studioSettings.attendanceEndTime} WIB</span>
+                      Jam Operasional Normal: <span className="font-mono font-bold">{studioSettings.attendanceStartTime} - {studioSettings.attendanceEndTime} WIB</span> • Loyalty: <span className="font-mono font-bold">Cukur {studioSettings.loyaltyTargetCuts}x Gratis 1x</span>
                     </div>
                     <div className="text-neutral-300">
                       Absen masuk di atas {studioSettings.attendanceStartTime} WIB = Terlambat. Transaksi di luar {studioSettings.attendanceStartTime} - {studioSettings.attendanceEndTime} WIB = Bonus Komisi Lembur.
@@ -5543,9 +5666,16 @@ export default function AdminDashboardPage() {
                             <td className="p-3.5 font-mono font-semibold text-neutral-800">{c.phone}</td>
                             <td className="p-3.5">{c.branchId === "cabang1" ? "Syeh Quro" : "Telukjambe"}</td>
                             <td className="p-3.5 text-center">
-                              <span className="px-2.5 py-1 bg-neutral-950 text-white rounded-xl text-[11px] font-bold">
-                                {c.stampsCount}x Cap
-                              </span>
+                              <div className="inline-flex flex-col items-center gap-1">
+                                <span className="px-2.5 py-1 bg-neutral-950 text-white rounded-xl text-[11px] font-bold">
+                                  {c.stampsCount} / {loyaltyTarget} Cap
+                                </span>
+                                {c.stampsCount >= loyaltyTarget && (
+                                  <span className="px-2 py-0.5 bg-amber-100 text-amber-900 border border-amber-300 rounded-xl text-[10px] font-bold">
+                                    Gratis Cukur Siap Klaim
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="p-3.5 text-right font-bold text-neutral-900 font-serif">
                               Rp {c.totalSpent.toLocaleString("id-ID")}
@@ -5916,6 +6046,127 @@ export default function AdminDashboardPage() {
                             className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs bg-white font-bold focus:outline-none focus:border-neutral-900"
                           />
                         </div>
+                      </div>
+                    </div>
+
+                    {/* Komisi Khusus per Treatment / Layanan */}
+                    <div className="space-y-3">
+                      <h4 className="text-[11px] uppercase font-bold tracking-wider text-neutral-500 border-b border-neutral-100 pb-1.5">
+                        4. Komisi Khusus per Treatment (Rupiah per Kepala atau Persentase %)
+                      </h4>
+                      <p className="text-[11px] text-neutral-500">
+                        Pilih layanan yang mendapat komisi khusus untuk capster ini. Cocok untuk hitungan per kepala (Rp) pada potong rambut atau persentase (%) pada coloring, bleaching, cornrow, dan braid box.
+                      </p>
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                        {packageList.map((pkg) => {
+                          const existingRule = (newCapsterForm.treatmentCommissions || []).find(
+                            (r) => r.serviceName === pkg.name
+                          );
+                          const isSelected = Boolean(existingRule);
+                          return (
+                            <div
+                              key={pkg.id}
+                              className={`p-3 rounded-xl border-2 transition-all min-w-0 ${
+                                isSelected
+                                  ? "border-neutral-950 bg-neutral-50"
+                                  : "border-neutral-200 bg-white"
+                              }`}
+                            >
+                              <label className="flex items-center justify-between gap-2 cursor-pointer">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    checked={isSelected}
+                                    onChange={(e) => {
+                                      const current = newCapsterForm.treatmentCommissions || [];
+                                      if (e.target.checked) {
+                                        const isSpecial = /color|bleach|cornrow|braid|perm/i.test(pkg.name);
+                                        setNewCapsterForm({
+                                          ...newCapsterForm,
+                                          treatmentCommissions: [
+                                            ...current,
+                                            {
+                                              serviceName: pkg.name,
+                                              type: isSpecial ? "percent" : "fixed",
+                                              value: isSpecial ? 20 : 15000,
+                                            },
+                                          ],
+                                        });
+                                      } else {
+                                        setNewCapsterForm({
+                                          ...newCapsterForm,
+                                          treatmentCommissions: current.filter(
+                                            (r) => r.serviceName !== pkg.name
+                                          ),
+                                        });
+                                      }
+                                    }}
+                                    className="w-4 h-4 accent-neutral-950 cursor-pointer flex-shrink-0"
+                                  />
+                                  <span className="text-xs font-bold text-neutral-900 truncate">
+                                    {pkg.name}
+                                  </span>
+                                </div>
+                                <span className="text-[10px] font-mono text-neutral-500 flex-shrink-0">
+                                  Rp {pkg.price.toLocaleString("id-ID")}
+                                </span>
+                              </label>
+
+                              {isSelected && existingRule && (
+                                <div className="mt-2.5 pt-2 border-t border-neutral-200 flex items-center gap-2 min-w-0">
+                                  <select
+                                    value={existingRule.type}
+                                    onChange={(e) => {
+                                      const nextType = e.target.value as "percent" | "fixed";
+                                      setNewCapsterForm({
+                                        ...newCapsterForm,
+                                        treatmentCommissions: (newCapsterForm.treatmentCommissions || []).map((r) =>
+                                          r.serviceName === pkg.name
+                                            ? {
+                                                ...r,
+                                                type: nextType,
+                                                value: nextType === "percent" ? 20 : 15000,
+                                              }
+                                            : r
+                                        ),
+                                      });
+                                    }}
+                                    className="px-2 py-1.5 border-2 border-neutral-950 rounded-xl text-[11px] font-bold bg-white focus:outline-none flex-shrink-0"
+                                  >
+                                    <option value="fixed">Rp / Kepala</option>
+                                    <option value="percent">Persen (%)</option>
+                                  </select>
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    value={
+                                      existingRule.type === "fixed"
+                                        ? formatRibuan(existingRule.value)
+                                        : String(existingRule.value)
+                                    }
+                                    onChange={(e) => {
+                                      const numVal =
+                                        existingRule.type === "fixed"
+                                          ? parseRibuan(e.target.value)
+                                          : Math.min(100, Math.max(0, Number(e.target.value.replace(/\D/g, "") || 0)));
+                                      setNewCapsterForm({
+                                        ...newCapsterForm,
+                                        treatmentCommissions: (newCapsterForm.treatmentCommissions || []).map((r) =>
+                                          r.serviceName === pkg.name ? { ...r, value: numVal } : r
+                                        ),
+                                      });
+                                    }}
+                                    placeholder={existingRule.type === "fixed" ? "15.000" : "20"}
+                                    className="flex-1 min-w-0 w-full px-2.5 py-1.5 border-2 border-neutral-950 rounded-xl text-xs font-mono font-bold bg-white focus:outline-none"
+                                  />
+                                  <span className="text-[11px] font-bold text-neutral-600 flex-shrink-0">
+                                    {existingRule.type === "fixed" ? "Rp" : "%"}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -7101,6 +7352,12 @@ export default function AdminDashboardPage() {
                 <span className="text-neutral-700">Komisi Lembur Jasa (Transaksi Luar Jam Kerja):</span>
                 <span className="font-semibold text-amber-700">
                   +Rp {selectedPayrollSlip.serviceCommission.toLocaleString("id-ID")}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-neutral-700">Komisi Treatment (Per Kepala &amp; Persentase):</span>
+                <span className="font-semibold text-emerald-700">
+                  +Rp {(selectedPayrollSlip.treatmentCommission || 0).toLocaleString("id-ID")}
                 </span>
               </div>
             </div>

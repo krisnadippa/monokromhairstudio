@@ -2696,83 +2696,8 @@ export default function AdminDashboardPage() {
                 {activeTab === "promos" && "Manajemen Kode Promo & Diskon Voucher"}
                 {activeTab === "capsters" && "Manajemen Akun & ID Capster Resmi"}
                 {activeTab === "packages" && "Manajemen Paket Layanan Studio"}
-                {activeTab === "customers" && (
-            <div className="space-y-6">
-              <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                  <h3 className="font-serif text-base font-bold text-neutral-900">
-                    Manajemen Customer &amp; Kartu Loyalty Otomatis
-                  </h3>
-                  <p className="text-xs text-neutral-500 mt-0.5">
-                    Setiap transaksi POS dengan nomor telepon otomatis menambah 1 cap kunjungan customer.
-                  </p>
-                </div>
-                <input
-                  type="text"
-                  value={customerSearchQuery}
-                  onChange={(e) => setCustomerSearchQuery(e.target.value)}
-                  placeholder="Cari nama atau no. telepon..."
-                  className="px-3.5 py-2 border-2 border-neutral-950 rounded-xl text-xs w-full sm:w-64 focus:outline-none"
-                />
-              </div>
-
-              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
-                      <tr>
-                        <th className="p-3.5">Nama Customer</th>
-                        <th className="p-3.5">No. Telepon</th>
-                        <th className="p-3.5">Cabang Terakhir</th>
-                        <th className="p-3.5 text-center">Loyalty Cap (Cukur)</th>
-                        <th className="p-3.5 text-right">Total Belanja</th>
-                        <th className="p-3.5">Kunjungan Terakhir</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y-2 divide-neutral-200 text-neutral-700">
-                      {(() => {
-                        const filtered = customerList.filter((c) => {
-                          if (!customerSearchQuery.trim()) return true;
-                          const q = customerSearchQuery.toLowerCase();
-                          return (
-                            c.name.toLowerCase().includes(q) ||
-                            c.phone.toLowerCase().includes(q)
-                          );
-                        });
-                        if (filtered.length === 0) {
-                          return (
-                            <tr>
-                              <td colSpan={6} className="p-8 text-center text-xs font-semibold text-neutral-500">
-                                Belum ada data customer loyalty. Input nomor telepon di kasir POS untuk mulai mencatat cap otomatis.
-                              </td>
-                            </tr>
-                          );
-                        }
-                        return filtered.map((c) => (
-                          <tr key={c.id} className="hover:bg-neutral-50">
-                            <td className="p-3.5 font-bold text-neutral-900">{c.name}</td>
-                            <td className="p-3.5 font-mono font-semibold text-neutral-800">{c.phone}</td>
-                            <td className="p-3.5">{c.branchId === "cabang1" ? "Syeh Quro" : "Telukjambe"}</td>
-                            <td className="p-3.5 text-center">
-                              <span className="px-2.5 py-1 bg-neutral-950 text-white rounded-xl text-[11px] font-bold">
-                                {c.stampsCount}x Cap
-                              </span>
-                            </td>
-                            <td className="p-3.5 text-right font-bold text-neutral-900 font-serif">
-                              Rp {c.totalSpent.toLocaleString("id-ID")}
-                            </td>
-                            <td className="p-3.5 text-[11px] text-neutral-600">{c.lastVisitAt}</td>
-                          </tr>
-                        ));
-                      })()}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeTab === "reviews" && (user.role === "capster" ? "Penilaian & Ulasan Pelanggan Saya" : "Rekapitulasi Penilaian Kinerja Seluruh Capster")}
+                {activeTab === "customers" && "Manajemen Customer & Kartu Loyalty"}
+                {activeTab === "reviews" && (user.role === "capster" ? "Penilaian & Ulasan Pelanggan Saya" : "Rekapitulasi Penilaian Kinerja Seluruh Capster")}
                 {activeTab === "finance" && "Laporan Keuangan & Omset Cabang"}
                 {activeTab === "attendance" && "Data Presensi & Kehadiran Capster"}
                 {activeTab === "inventory" && "Manajemen Stok Barang & Produk"}

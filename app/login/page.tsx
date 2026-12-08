@@ -238,7 +238,7 @@ export default function LoginPage() {
                   type="text"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="monokromstudio / syeqhuro / capster"
+                  placeholder="Masukkan username atau email"
                   required
                   className="w-full px-3.5 py-3 sm:py-3.5 bg-neutral-50/70 border border-neutral-300 text-xs sm:text-sm text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:border-neutral-900 focus:bg-white rounded-xl transition-all"
                 />

@@ -15,12 +15,37 @@ export interface SessionPayload {
 
 export const SESSION_COOKIE_NAME = "monokrom_session";
 
-function getAuthSecret(): string {
-  return (
-    process.env.AUTH_SECRET ||
-    process.env.DATABASE_URL ||
-    "monokrom-dev-fallback-secret-change-in-prod"
-  );
+const globalForAuth = globalThis as unknown as { __monokromDevAuthSecret?: string };
+
+export function getAuthSecret(): string {
+  const envSecret = process.env.AUTH_SECRET?.trim();
+  if (envSecret && envSecret.length >= 32) {
+    return envSecret;
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("CRITICAL SECURITY CONFIG: AUTH_SECRET must be set (min 32 chars) in production.");
+  }
+  if (!globalForAuth.__monokromDevAuthSecret) {
+    globalForAuth.__monokromDevAuthSecret = crypto.randomBytes(32).toString("hex");
+  }
+  return globalForAuth.__monokromDevAuthSecret;
+}
+
+export function safeCompare(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function getSessionCookieOptions(maxAgeSeconds: number) {
+  return {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: maxAgeSeconds,
+  };
 }
 
 export function hashPassword(password: string): string {

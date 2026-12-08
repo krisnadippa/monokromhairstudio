@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getServerSession } from "@/lib/auth";
+import { readJsonWithLimit, verifyCsrfOrigin } from "@/lib/security";
 
 export async function GET() {
   try {
@@ -31,13 +32,20 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  if (!verifyCsrfOrigin(req)) {
+    return NextResponse.json({ ok: false, error: "Forbidden origin." }, { status: 403 });
+  }
+
   const session = await getServerSession();
   if (!session || session.role !== "super_admin") {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 403 });
   }
 
+  const parsed = await readJsonWithLimit<Record<string, unknown>>(req, 8192);
+  if (!parsed.ok) return parsed.response;
+
   try {
-    const body = await req.json();
+    const body = parsed.data;
     const sql = getDb();
     const id = String(body.id || `PR-${Date.now().toString().slice(-4)}`);
     const code = String(body.code || "").trim().toUpperCase();
@@ -62,13 +70,20 @@ export async function POST(req: Request) {
 }
 
 export async function PATCH(req: Request) {
+  if (!verifyCsrfOrigin(req)) {
+    return NextResponse.json({ ok: false, error: "Forbidden origin." }, { status: 403 });
+  }
+
   const session = await getServerSession();
   if (!session || session.role !== "super_admin") {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 403 });
   }
 
+  const parsed = await readJsonWithLimit<{ id?: unknown }>(req, 4096);
+  if (!parsed.ok) return parsed.response;
+
   try {
-    const body = await req.json();
+    const body = parsed.data;
     const id = String(body.id || "").trim();
     const sql = getDb();
     await sql`UPDATE promo_codes SET is_active = NOT is_active WHERE id = ${id}`;
@@ -80,6 +95,10 @@ export async function PATCH(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+  if (!verifyCsrfOrigin(req)) {
+    return NextResponse.json({ ok: false, error: "Forbidden origin." }, { status: 403 });
+  }
+
   const session = await getServerSession();
   if (!session || session.role !== "super_admin") {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 403 });

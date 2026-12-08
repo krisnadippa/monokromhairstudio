@@ -235,10 +235,10 @@ export default function LoginPage() {
               <div className="relative">
                 <input
                   id="email"
-                  type="email"
+                  type="text"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admin@monokrom.studio"
+                  placeholder="monokromstudio / syeqhuro / capster"
                   required
                   className="w-full px-3.5 py-3 sm:py-3.5 bg-neutral-50/70 border border-neutral-300 text-xs sm:text-sm text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:border-neutral-900 focus:bg-white rounded-xl transition-all"
                 />

@@ -1,27 +1,71 @@
+import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getServerSession } from "@/lib/auth";
+import { readJsonWithLimit, verifyCsrfOrigin } from "@/lib/security";
 
 export async function POST(req: Request) {
+  if (!verifyCsrfOrigin(req)) {
+    return NextResponse.json({ ok: false, error: "Forbidden origin." }, { status: 403 });
+  }
+
   const session = await getServerSession();
   if (!session || session.role !== "branch_admin") {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 403 });
   }
 
+  const parsed = await readJsonWithLimit<Record<string, unknown>>(req, 262144);
+  if (!parsed.ok) return parsed.response;
+
   try {
-    const body = await req.json();
+    const body = parsed.data;
     const sql = getDb();
-    const id = String(body.id || `ATT-${Date.now().toString().slice(-5)}`);
-    const capsterId = String(body.capsterId || "").trim();
-    const capsterName = String(body.capsterName || "").trim();
+
+    // Force branchId from authenticated session (never trust body.branchId)
     const branchId = session.branch === "cabang2" ? "cabang2" : "cabang1";
-    const role = String(body.role || "Barber");
-    const clockIn = String(body.clockIn || "");
-    const clockOut = String(body.clockOut || "Belum");
-    const status = String(body.status || "Tepat Waktu");
-    const date = String(body.date || "");
+    const capsterIdInput = String(body.capsterId || "").trim().slice(0, 30);
+
+    if (!capsterIdInput) {
+      return NextResponse.json(
+        { ok: false, error: "ID Capster wajib diisi." },
+        { status: 400 }
+      );
+    }
+
+    // Verify capster exists in DB and belongs to this branch_admin's branch
+    const capRows = await sql`
+      SELECT id, name, branch_id, role
+      FROM capsters
+      WHERE UPPER(id) = UPPER(${capsterIdInput})
+      LIMIT 1
+    `;
+
+    if (capRows.length === 0) {
+      return NextResponse.json(
+        { ok: false, error: "ID Capster tidak terdaftar." },
+        { status: 404 }
+      );
+    }
+
+    const cap = capRows[0];
+    if (String(cap.branch_id) !== branchId) {
+      return NextResponse.json(
+        { ok: false, error: "Capster bukan berasal dari cabang Anda." },
+        { status: 403 }
+      );
+    }
+
+    // Use authoritative capster identity from DB and server-generated attendance ID
+    const id = `ATT-${Date.now().toString().slice(-5)}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+    const capsterId = String(cap.id);
+    const capsterName = String(cap.name);
+    const role = String(cap.role || "Barber");
+    const clockIn = String(body.clockIn || "").slice(0, 40);
+    const clockOut = String(body.clockOut || "Belum").slice(0, 40);
+    const status = body.status === "Terlambat" ? "Terlambat" : "Tepat Waktu";
+    const date = String(body.date || "").slice(0, 60);
     const photoUrl = body.photoUrl ? String(body.photoUrl) : null;
-    const lateMinutes = Number(body.lateMinutes) || 0;
+    const lateMinutes = Math.max(0, Math.floor(Number(body.lateMinutes) || 0));
 
     await sql`
       INSERT INTO attendance (id, capster_id, capster_name, branch_id, role, clock_in, clock_out, status, date, photo_url, late_minutes)

@@ -1,26 +1,45 @@
+import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getServerSession } from "@/lib/auth";
+import { readJsonWithLimit, verifyCsrfOrigin } from "@/lib/security";
 
 export async function POST(req: Request) {
+  if (!verifyCsrfOrigin(req)) {
+    return NextResponse.json({ ok: false, error: "Forbidden origin." }, { status: 403 });
+  }
+
   const session = await getServerSession();
   if (!session) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
+  const parsed = await readJsonWithLimit<{
+    capsterName?: unknown;
+    branchId?: unknown;
+    nominal?: unknown;
+    reason?: unknown;
+    date?: unknown;
+  }>(req, 8192);
+  if (!parsed.ok) return parsed.response;
+
   try {
-    const body = await req.json();
+    const body = parsed.data;
     const sql = getDb();
-    const id = String(body.id || `KB-${Date.now().toString().slice(-4)}`);
+    const id = `KB-${Date.now().toString().slice(-4)}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
     const capsterName =
-      session.role === "capster" ? session.name : String(body.capsterName || "").trim();
+      session.role === "capster" ? session.name : String(body.capsterName || "").trim().slice(0, 120);
     const branchId =
       session.role === "super_admin"
         ? (body.branchId === "cabang2" ? "cabang2" : "cabang1")
         : session.branch;
-    const nominal = Number(body.nominal) || 0;
-    const reason = String(body.reason || "").trim();
-    const date = String(body.date || "Hari Ini");
+    const nominal = Math.floor(Number(body.nominal) || 0);
+    const reason = String(body.reason || "").trim().slice(0, 300);
+    const date = String(body.date || "Hari Ini").slice(0, 60);
+
+    if (nominal <= 0 || !reason || !capsterName) {
+      return NextResponse.json({ ok: false, error: "Nominal, nama, dan alasan kasbon wajib valid." }, { status: 400 });
+    }
 
     const settingsRows = await sql`
       SELECT max_kasbon_amount FROM studio_settings WHERE id = 'default' LIMIT 1
@@ -59,13 +78,20 @@ export async function POST(req: Request) {
 }
 
 export async function PATCH(req: Request) {
+  if (!verifyCsrfOrigin(req)) {
+    return NextResponse.json({ ok: false, error: "Forbidden origin." }, { status: 403 });
+  }
+
   const session = await getServerSession();
   if (!session || session.role !== "super_admin") {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 403 });
   }
 
+  const parsed = await readJsonWithLimit<{ id?: unknown; status?: unknown }>(req, 4096);
+  if (!parsed.ok) return parsed.response;
+
   try {
-    const body = await req.json();
+    const body = parsed.data;
     const id = String(body.id || "").trim();
     const status = body.status === "Disetujui" ? "Disetujui" : "Ditolak";
     const sql = getDb();

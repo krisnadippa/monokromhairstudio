@@ -11,6 +11,8 @@ export async function GET() {
   try {
     const sql = getDb();
     const isSuperAdmin = session.role === "super_admin";
+    const isBranchAdmin = session.role === "branch_admin";
+    const isCapster = session.role === "capster";
     const branch = session.branch;
 
     const safeQuery = async <T,>(label: string, fn: () => Promise<T[]>): Promise<T[]> => {
@@ -48,32 +50,50 @@ export async function GET() {
       safeQuery("inventory", () =>
         isSuperAdmin
           ? sql`SELECT * FROM inventory ORDER BY id DESC`
-          : sql`SELECT * FROM inventory WHERE branch_id = ${branch} ORDER BY id DESC`
+          : isBranchAdmin
+          ? sql`SELECT * FROM inventory WHERE branch_id = ${branch} ORDER BY id DESC`
+          : Promise.resolve([])
       ),
-      safeQuery("promo_codes", () => sql`SELECT * FROM promo_codes ORDER BY created_at DESC`),
+      safeQuery("promo_codes", () =>
+        isSuperAdmin
+          ? sql`SELECT * FROM promo_codes ORDER BY created_at DESC`
+          : sql`SELECT * FROM promo_codes WHERE is_active = TRUE ORDER BY created_at DESC`
+      ),
       safeQuery("packages", () => sql`SELECT * FROM packages ORDER BY created_at DESC`),
       safeQuery("attendance", () =>
         isSuperAdmin
           ? sql`SELECT * FROM attendance ORDER BY created_at DESC`
-          : sql`SELECT * FROM attendance WHERE branch_id = ${branch} ORDER BY created_at DESC`
+          : isBranchAdmin
+          ? sql`SELECT * FROM attendance WHERE branch_id = ${branch} ORDER BY created_at DESC`
+          : sql`SELECT * FROM attendance WHERE capster_id = ${session.capsterId || session.id} ORDER BY created_at DESC`
       ),
       safeQuery("kasbon", () =>
         isSuperAdmin
           ? sql`SELECT * FROM kasbon ORDER BY created_at DESC`
-          : sql`SELECT * FROM kasbon WHERE branch_id = ${branch} ORDER BY created_at DESC`
+          : isBranchAdmin
+          ? sql`SELECT * FROM kasbon WHERE branch_id = ${branch} ORDER BY created_at DESC`
+          : sql`SELECT * FROM kasbon WHERE LOWER(capster_name) = LOWER(${session.name}) ORDER BY created_at DESC`
       ),
       safeQuery("capster_reviews", () =>
         isSuperAdmin
           ? sql`SELECT * FROM capster_reviews ORDER BY created_at DESC`
-          : sql`SELECT * FROM capster_reviews WHERE branch_id = ${branch} ORDER BY created_at DESC`
+          : isBranchAdmin
+          ? sql`SELECT * FROM capster_reviews WHERE branch_id = ${branch} ORDER BY created_at DESC`
+          : sql`SELECT * FROM capster_reviews WHERE capster_id = ${session.capsterId || session.id} ORDER BY created_at DESC`
       ),
       safeQuery("capsters", () =>
         isSuperAdmin
-          ? sql`SELECT id, name, branch_id, branch_name, role, username, nik_ktp, address, phone, base_monthly_pay, service_commission_rate, service_commission_type, product_commission_rate, product_commission_type, treatment_commissions FROM capsters ORDER BY id ASC`
-          : sql`SELECT id, name, branch_id, branch_name, role, base_monthly_pay, service_commission_rate, service_commission_type, product_commission_rate, product_commission_type, treatment_commissions FROM capsters ORDER BY id ASC`
+          ? sql`SELECT id, name, branch_id, branch_name, role, username, nik_ktp, address, phone, base_monthly_pay, service_commission_rate, service_commission_type, product_commission_rate, product_commission_type, treatment_commissions, photo_url FROM capsters ORDER BY id ASC`
+          : isBranchAdmin
+          ? sql`SELECT id, name, branch_id, branch_name, role, photo_url FROM capsters WHERE branch_id = ${branch} ORDER BY id ASC`
+          : sql`SELECT id, name, branch_id, branch_name, role, base_monthly_pay, service_commission_rate, service_commission_type, product_commission_rate, product_commission_type, treatment_commissions, photo_url FROM capsters WHERE id = ${session.capsterId || session.id} ORDER BY id ASC`
       ),
       safeQuery("customers", () =>
-        sql`SELECT id, name, phone, branch_id, stamps_count, total_spent, last_visit_at FROM customers ORDER BY last_visit_at DESC`
+        isCapster
+          ? Promise.resolve([])
+          : isSuperAdmin
+          ? sql`SELECT id, name, phone, branch_id, stamps_count, total_spent, last_visit_at FROM customers ORDER BY last_visit_at DESC`
+          : sql`SELECT id, name, phone, branch_id, stamps_count, last_visit_at FROM customers ORDER BY last_visit_at DESC`
       ),
       safeQuery("studio_settings", () =>
         sql`SELECT attendance_start_time, attendance_end_time, loyalty_target_cuts, max_kasbon_amount FROM studio_settings WHERE id = 'default' LIMIT 1`
@@ -210,16 +230,19 @@ export async function GET() {
         nikKtp: c.nik_ktp,
         address: c.address,
         phone: c.phone,
-        baseMonthlyPay: Number(c.base_monthly_pay || 1300000),
-        serviceCommissionRate: Number(c.service_commission_rate || 40),
-        serviceCommissionType: c.service_commission_type === "fixed" ? "fixed" : "percent",
-        productCommissionRate: Number(c.product_commission_rate || 10),
-        productCommissionType: c.product_commission_type === "fixed" ? "fixed" : "percent",
-        treatmentCommissions: Array.isArray(c.treatment_commissions)
+        baseMonthlyPay: isBranchAdmin ? undefined : Number(c.base_monthly_pay || 1300000),
+        serviceCommissionRate: isBranchAdmin ? undefined : Number(c.service_commission_rate || 40),
+        serviceCommissionType: isBranchAdmin ? undefined : c.service_commission_type === "fixed" ? "fixed" : "percent",
+        productCommissionRate: isBranchAdmin ? undefined : Number(c.product_commission_rate || 10),
+        productCommissionType: isBranchAdmin ? undefined : c.product_commission_type === "fixed" ? "fixed" : "percent",
+        treatmentCommissions: isBranchAdmin
+          ? []
+          : Array.isArray(c.treatment_commissions)
           ? c.treatment_commissions
           : typeof c.treatment_commissions === "string"
           ? JSON.parse(c.treatment_commissions)
           : [],
+        photoUrl: c.photo_url || null,
       })),
       customers: customerRows.map((c) => ({
         id: c.id,
@@ -227,7 +250,7 @@ export async function GET() {
         phone: c.phone,
         branchId: c.branch_id,
         stampsCount: Number(c.stamps_count) || 0,
-        totalSpent: Number(c.total_spent) || 0,
+        totalSpent: isSuperAdmin ? Number(c.total_spent) || 0 : 0,
         lastVisitAt: c.last_visit_at
           ? new Date(String(c.last_visit_at)).toLocaleString("id-ID", {
               day: "numeric",
@@ -243,6 +266,11 @@ export async function GET() {
         attendanceEndTime,
         loyaltyTargetCuts,
         maxKasbonAmount,
+      },
+    },
+    {
+      headers: {
+        "Cache-Control": "no-store, no-cache, must-revalidate, private",
       },
     });
   } catch (err) {

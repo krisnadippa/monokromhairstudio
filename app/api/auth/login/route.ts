@@ -2,59 +2,80 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import {
   SESSION_COOKIE_NAME,
+  getSessionCookieOptions,
+  safeCompare,
   signSessionToken,
   verifyPassword,
 } from "@/lib/auth";
+import {
+  checkRateLimit,
+  getClientIp,
+  rateLimitErrorResponse,
+  readJsonWithLimit,
+  verifyCsrfOrigin,
+} from "@/lib/security";
 
-const STATIC_ADMIN_ACCOUNTS = [
-  {
-    identifiers: ["superadmin@monokrom.studio", "owner@monokrom.studio", "superadmin", "admin"],
-    passwords: [process.env.SUPERADMIN_PASSWORD || "admin123"],
-    session: {
-      id: "ADMIN-01",
-      capsterId: "ADMIN-01",
-      name: "Owner",
-      email: "superadmin@monokrom.studio",
-      role: "super_admin" as const,
-      branch: "all" as const,
-      branchName: "Semua Cabang (Konsolidasi)",
-      position: "Studio Owner & Super Admin",
+function getStaticAdminAccounts() {
+  return [
+    {
+      identifiers: ["monokromstudio", "superadmin@monokrom.studio", "owner@monokrom.studio", "superadmin", "admin"],
+      password: process.env.SUPERADMIN_PASSWORD?.trim() || "",
+      session: {
+        id: "ADMIN-01",
+        capsterId: "ADMIN-01",
+        name: "Owner",
+        email: "superadmin@monokrom.studio",
+        role: "super_admin" as const,
+        branch: "all" as const,
+        branchName: "Semua Cabang (Konsolidasi)",
+        position: "Studio Owner & Super Admin",
+      },
     },
-    msg: "Login berhasil sebagai Super Admin! Mengalihkan ke Dashboard...",
-  },
-  {
-    identifiers: ["admin1@monokrom.studio", "cabang1@monokrom.studio", "syehquro@monokrom.studio", "admin1", "cabang1"],
-    passwords: [process.env.BRANCH1_PASSWORD || "cabang123", "admin123"],
-    session: {
-      id: "ADM-CB1",
-      name: "Admin Studio 1 (Syeh Quro)",
-      email: "admin1@monokrom.studio",
-      role: "branch_admin" as const,
-      branch: "cabang1" as const,
-      branchName: "Studio 1 — Syeh Quro",
-      position: "Admin Kasir & Operasional Cabang 1",
+    {
+      identifiers: ["syeqhuro", "admin1@monokrom.studio", "cabang1@monokrom.studio", "syehquro@monokrom.studio", "admin1", "cabang1"],
+      password: process.env.BRANCH1_PASSWORD?.trim() || "",
+      session: {
+        id: "ADM-CB1",
+        name: "Admin Studio 1 (Syeh Quro)",
+        email: "admin1@monokrom.studio",
+        role: "branch_admin" as const,
+        branch: "cabang1" as const,
+        branchName: "Studio 1 — Syeh Quro",
+        position: "Admin Kasir & Operasional Cabang 1",
+      },
     },
-    msg: "Login berhasil! Mengalihkan ke Dashboard Admin Studio 1 — Syeh Quro...",
-  },
-  {
-    identifiers: ["admin2@monokrom.studio", "cabang2@monokrom.studio", "telukjambe@monokrom.studio", "admin2", "cabang2"],
-    passwords: [process.env.BRANCH2_PASSWORD || "cabang123", "admin123"],
-    session: {
-      id: "ADM-CB2",
-      name: "Admin Studio 2 (Telukjambe)",
-      email: "admin2@monokrom.studio",
-      role: "branch_admin" as const,
-      branch: "cabang2" as const,
-      branchName: "Studio 2 — Telukjambe",
-      position: "Admin Kasir & Operasional Cabang 2",
+    {
+      identifiers: ["telukjambe", "admin2@monokrom.studio", "cabang2@monokrom.studio", "telukjambe@monokrom.studio", "admin2", "cabang2"],
+      password: process.env.BRANCH2_PASSWORD?.trim() || "",
+      session: {
+        id: "ADM-CB2",
+        name: "Admin Studio 2 (Telukjambe)",
+        email: "admin2@monokrom.studio",
+        role: "branch_admin" as const,
+        branch: "cabang2" as const,
+        branchName: "Studio 2 — Telukjambe",
+        position: "Admin Kasir & Operasional Cabang 2",
+      },
     },
-    msg: "Login berhasil! Mengalihkan ke Dashboard Admin Studio 2 — Telukjambe...",
-  },
-];
+  ];
+}
 
 export async function POST(req: Request) {
+  if (!verifyCsrfOrigin(req)) {
+    return NextResponse.json({ ok: false, error: "Forbidden origin." }, { status: 403 });
+  }
+
+  const ip = getClientIp(req);
+  const ipLimit = await checkRateLimit("login_ip", ip);
+  if (!ipLimit.allowed) {
+    return rateLimitErrorResponse(ipLimit, "Terlalu banyak percobaan login.");
+  }
+
+  const parsed = await readJsonWithLimit<{ identifier?: unknown; email?: unknown; password?: unknown }>(req, 4096);
+  if (!parsed.ok) return parsed.response;
+
   try {
-    const body = await req.json();
+    const body = parsed.data;
     const cleanIdentifier = String(body.identifier || body.email || "").trim().toLowerCase();
     const cleanPassword = String(body.password || "").trim();
 
@@ -65,11 +86,17 @@ export async function POST(req: Request) {
       );
     }
 
-    // 1. Check Static Admin / Branch Admin Accounts
-    const matchedAdmin = STATIC_ADMIN_ACCOUNTS.find(
+    const idLimit = await checkRateLimit("login_id", `${ip}:${cleanIdentifier}`);
+    if (!idLimit.allowed) {
+      return rateLimitErrorResponse(idLimit, "Terlalu banyak percobaan login.");
+    }
+
+    // 1. Check Static Admin / Branch Admin Accounts (no hardcoded fallback passwords)
+    const matchedAdmin = getStaticAdminAccounts().find(
       (acc) =>
+        acc.password.length > 0 &&
         acc.identifiers.includes(cleanIdentifier) &&
-        acc.passwords.includes(cleanPassword)
+        safeCompare(cleanPassword, acc.password)
     );
 
     if (matchedAdmin) {
@@ -79,13 +106,7 @@ export async function POST(req: Request) {
         user: matchedAdmin.session,
         message: "Login Success",
       });
-      res.cookies.set(SESSION_COOKIE_NAME, token, {
-        httpOnly: true,
-        sameSite: "lax",
-        secure: process.env.NODE_ENV === "production",
-        path: "/",
-        maxAge: 60 * 60 * 24 * 7,
-      });
+      res.cookies.set(SESSION_COOKIE_NAME, token, getSessionCookieOptions(60 * 60 * 24 * 7));
       return res;
     }
 
@@ -121,13 +142,7 @@ export async function POST(req: Request) {
             user: capSession,
             message: "Login Success",
           });
-          res.cookies.set(SESSION_COOKIE_NAME, token, {
-            httpOnly: true,
-            sameSite: "lax",
-            secure: process.env.NODE_ENV === "production",
-            path: "/",
-            maxAge: 60 * 60 * 24 * 7,
-          });
+          res.cookies.set(SESSION_COOKIE_NAME, token, getSessionCookieOptions(60 * 60 * 24 * 7));
           return res;
         }
       }
@@ -136,10 +151,7 @@ export async function POST(req: Request) {
     }
 
     return NextResponse.json(
-      {
-        ok: false,
-        error: "Username atau password salah.",
-      },
+      { ok: false, error: "Username atau password salah." },
       { status: 401 }
     );
   } catch {

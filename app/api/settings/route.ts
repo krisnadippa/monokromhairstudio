@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getServerSession } from "@/lib/auth";
+import { readJsonWithLimit, verifyCsrfOrigin } from "@/lib/security";
 
 export async function GET() {
   try {
@@ -31,13 +32,20 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  if (!verifyCsrfOrigin(req)) {
+    return NextResponse.json({ ok: false, error: "Forbidden origin." }, { status: 403 });
+  }
+
   const session = await getServerSession();
   if (!session || session.role !== "super_admin") {
     return NextResponse.json({ ok: false, error: "Hanya Super Admin yang dapat mengubah pengaturan." }, { status: 403 });
   }
 
+  const parsed = await readJsonWithLimit<Record<string, unknown>>(req, 4096);
+  if (!parsed.ok) return parsed.response;
+
   try {
-    const body = await req.json();
+    const body = parsed.data;
     const startTime = String(body.attendanceStartTime || "").trim();
     const endTime = String(body.attendanceEndTime || "").trim();
     const loyaltyTargetCuts = Math.max(1, Number(body.loyaltyTargetCuts) || 6);

@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS capsters (
   product_commission_rate INTEGER NOT NULL DEFAULT 10,
   product_commission_type VARCHAR(10) NOT NULL DEFAULT 'percent',
   treatment_commissions JSONB NOT NULL DEFAULT '[]'::jsonb,
+  photo_url TEXT,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 

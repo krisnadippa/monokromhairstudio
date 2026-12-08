@@ -66,6 +66,7 @@ export interface RegisteredCapster {
   productCommissionRate?: number;
   productCommissionType?: "percent" | "fixed";
   treatmentCommissions?: { serviceName: string; type: "percent" | "fixed"; value: number }[];
+  photoUrl?: string | null;
 }
 
 interface PosCartItem {
@@ -229,48 +230,6 @@ export default function AdminDashboardPage() {
       active = false;
     };
   }, [router]);
-
-  // Update session and selectedBranch when switching role test
-  const switchRole = (newRole: Role, newBranch: BranchId) => {
-    let name = "Krisna Dipa (Owner)";
-    let email = "superadmin@monokrom.studio";
-    let branchName = "Semua Cabang (Konsolidasi)";
-
-    let id = "USR-001";
-    let capsterId = undefined;
-    let position = newRole === "super_admin" ? "General Manager / Owner" : "Barber Staff";
-
-    if (newRole === "capster" && newBranch === "cabang1") {
-      id = "CAP-01";
-      capsterId = "MKS-01";
-      position = "Senior Barber";
-      name = "Rudi Pratama";
-      email = "rudi@monokrom.studio";
-      branchName = "Studio 1 — Syeh Quro";
-    } else if (newRole === "capster" && newBranch === "cabang2") {
-      id = "CAP-04";
-      capsterId = "MKS-04";
-      position = "Master Barber";
-      name = "Bayu Setiawan";
-      email = "bayu@monokrom.studio";
-      branchName = "Studio 2 — Telukjambe";
-    }
-
-    const newUser: UserSession = {
-      id,
-      capsterId,
-      position,
-      name,
-      email,
-      role: newRole,
-      branch: newBranch,
-      branchName,
-    };
-
-    setUser(newUser);
-    setSelectedBranch(newBranch);
-    localStorage.setItem("monokrom_admin_user", JSON.stringify(newUser));
-  };
 
   const handleLogout = async () => {
     try {
@@ -621,7 +580,7 @@ export default function AdminDashboardPage() {
     setFinanceSelectedYear(y);
   }, []);
 
-  const processTransaction = () => {
+  const processTransaction = async () => {
     if (cart.length === 0) {
       showToast("Pilih minimal 1 layanan atau produk!", "error");
       return;
@@ -685,35 +644,55 @@ export default function AdminDashboardPage() {
       timestamp: timeStr,
     };
 
-    setTransactions((prev) => [newTrx, ...prev]);
-    setSelectedReceipt(newTrx);
-    if (appliedPromo) {
-      setPromoList((prev) =>
-        prev.map((p) => (p.id === appliedPromo.id ? { ...p, usedCount: p.usedCount + 1 } : p))
-      );
-    }
+    // Persist transaction to Neon PostgreSQL with server-side price, promo & loyalty validation
+    try {
+      const res = await fetch("/api/transactions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...newTrx,
+          customerPhone: customerPhone.trim(),
+          redeemLoyaltyFree: loyaltyEligible && redeemLoyaltyFree,
+        }),
+      });
+      const resData = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(resData.error || "Gagal menyimpan transaksi.", "error");
+        return;
+      }
 
-    // Persist transaction to Neon PostgreSQL
-    fetch("/api/transactions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+      const verifiedTrx: TransactionItem = {
         ...newTrx,
-        customerPhone: customerPhone.trim(),
-        redeemLoyaltyFree: loyaltyEligible && redeemLoyaltyFree,
-      }),
-    })
-      .then(() => refreshWorkspaceFromDb())
-      .catch((err) => console.error("Save transaction error:", err));
-    setPosSuccessMsg(
-      `Transaksi Berhasil! [${receiptNo}] Total: Rp ${finalAmount.toLocaleString("id-ID")} (${paymentMethod})${
-        appliedPromo ? ` - Diskon Voucher ${appliedPromo.code}: Rp ${discount.toLocaleString("id-ID")}` : ""
-      }${loyaltyDiscountAmount > 0 ? " (Klaim Gratis Cukur Loyalty 6x - Cap Reset ke 0)" : ""}`
-    );
-    setCart([]);
-    setCustomerName("");
-    setCustomerPhone("");
-    setRedeemLoyaltyFree(false);
+        id: resData.id || newTrx.id,
+        invoiceNo: resData.invoiceNo || newTrx.invoiceNo,
+        totalAmount: typeof resData.totalAmount === "number" ? resData.totalAmount : finalAmount,
+        discountAmount: typeof resData.discountAmount === "number" && resData.discountAmount > 0 ? resData.discountAmount : undefined,
+        promoCode: resData.promoCode || newTrx.promoCode,
+        items: Array.isArray(resData.items) ? resData.items : groupedItems,
+      };
+
+      setTransactions((prev) => [verifiedTrx, ...prev]);
+      setSelectedReceipt(verifiedTrx);
+      if (appliedPromo) {
+        setPromoList((prev) =>
+          prev.map((p) => (p.id === appliedPromo.id ? { ...p, usedCount: p.usedCount + 1 } : p))
+        );
+      }
+      refreshWorkspaceFromDb();
+
+      setPosSuccessMsg(
+        `Transaksi Berhasil! [${verifiedTrx.invoiceNo}] Total: Rp ${verifiedTrx.totalAmount.toLocaleString("id-ID")} (${paymentMethod})${
+          appliedPromo ? ` - Diskon Voucher ${appliedPromo.code}: Rp ${(verifiedTrx.discountAmount || 0).toLocaleString("id-ID")}` : ""
+        }${loyaltyDiscountAmount > 0 ? " (Klaim Gratis Cukur Loyalty - Cap Reset ke 0)" : ""}`
+      );
+      setCart([]);
+      setCustomerName("");
+      setCustomerPhone("");
+      setRedeemLoyaltyFree(false);
+    } catch {
+      showToast("Koneksi gagal saat menyimpan transaksi.", "error");
+      return;
+    }
     setAppliedPromo(null);
     setPromoCodeInput("");
     setPromoFeedback({ type: null, text: "" });
@@ -1220,6 +1199,7 @@ export default function AdminDashboardPage() {
     productCommissionRate: 10,
     productCommissionType: "percent" as "percent" | "fixed",
     treatmentCommissions: [] as { serviceName: string; type: "percent" | "fixed"; value: number }[],
+    photoUrl: "" as string,
   });
   const [createdCapsterCredential, setCreatedCapsterCredential] = useState<RegisteredCapster | null>(null);
 
@@ -1268,6 +1248,7 @@ export default function AdminDashboardPage() {
       productCommissionRate: 10,
       productCommissionType: "percent",
       treatmentCommissions: [],
+      photoUrl: "",
     });
     setCapsterPageMode("form");
   };
@@ -1287,6 +1268,7 @@ export default function AdminDashboardPage() {
       productCommissionRate: c.productCommissionRate || 10,
       productCommissionType: c.productCommissionType === "fixed" ? "fixed" : "percent",
       treatmentCommissions: Array.isArray(c.treatmentCommissions) ? c.treatmentCommissions : [],
+      photoUrl: c.photoUrl || "",
     });
     setCapsterPageMode("form");
   };
@@ -1322,6 +1304,7 @@ export default function AdminDashboardPage() {
               productCommissionRate: Number(newCapsterForm.productCommissionRate) || 10,
               productCommissionType: newCapsterForm.productCommissionType,
               treatmentCommissions: newCapsterForm.treatmentCommissions || [],
+              photoUrl: newCapsterForm.photoUrl || null,
             }
           : c
       );
@@ -1371,6 +1354,7 @@ export default function AdminDashboardPage() {
       productCommissionRate: Number(newCapsterForm.productCommissionRate) || 10,
       productCommissionType: newCapsterForm.productCommissionType,
       treatmentCommissions: newCapsterForm.treatmentCommissions || [],
+      photoUrl: newCapsterForm.photoUrl || null,
     };
 
     try {
@@ -6029,6 +6013,58 @@ export default function AdminDashboardPage() {
                             placeholder="Contoh: 0812-3456-7890"
                             className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                           />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                          Foto Profil Capster (Opsional — jika kosong tampil Logo Monokrom)
+                        </label>
+                        <div className="flex flex-wrap items-center gap-3 p-3 bg-neutral-50 border-2 border-neutral-950 rounded-xl">
+                          <img
+                            src={newCapsterForm.photoUrl || "/images/monokromlogo.jpeg"}
+                            alt="Preview Foto Capster"
+                            className="w-14 h-14 object-cover rounded-xl border-2 border-neutral-950 bg-white flex-shrink-0"
+                          />
+                          <div className="flex-1 min-w-[180px] space-y-1.5">
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (!file) return;
+                                const reader = new FileReader();
+                                reader.onload = () => {
+                                  const img = new window.Image();
+                                  img.onload = () => {
+                                    const maxDim = 320;
+                                    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+                                    const canvas = document.createElement("canvas");
+                                    canvas.width = Math.round(img.width * scale);
+                                    canvas.height = Math.round(img.height * scale);
+                                    const ctx = canvas.getContext("2d");
+                                    if (ctx) {
+                                      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                                      const compressed = canvas.toDataURL("image/jpeg", 0.8);
+                                      setNewCapsterForm((prev) => ({ ...prev, photoUrl: compressed }));
+                                    }
+                                  };
+                                  if (typeof reader.result === "string") img.src = reader.result;
+                                };
+                                reader.readAsDataURL(file);
+                              }}
+                              className="block w-full text-[11px] text-neutral-700 file:mr-2.5 file:py-1.5 file:px-3 file:rounded-xl file:border-2 file:border-neutral-950 file:text-[11px] file:font-bold file:bg-white file:text-neutral-950 hover:file:bg-neutral-100 cursor-pointer"
+                            />
+                            {newCapsterForm.photoUrl && (
+                              <button
+                                type="button"
+                                onClick={() => setNewCapsterForm((prev) => ({ ...prev, photoUrl: "" }))}
+                                className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                              >
+                                Hapus Foto (Gunakan Logo Default)
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
 

@@ -10,5 +10,8 @@ export async function GET() {
     session.role === "super_admin"
       ? { ...session, name: "Owner" }
       : session;
-  return NextResponse.json({ ok: true, user: normalizedUser });
+  return NextResponse.json(
+    { ok: true, user: normalizedUser },
+    { headers: { "Cache-Control": "no-store, private" } }
+  );
 }

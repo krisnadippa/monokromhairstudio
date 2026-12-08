@@ -337,6 +337,7 @@ export default function LandingPage() {
     branchId: "cabang1" | "cabang2";
     branchName: string;
     role: string;
+    photoUrl?: string | null;
   }
 
   interface CapsterReviewItem {
@@ -555,16 +556,21 @@ export default function LandingPage() {
   useEffect(() => {
     const loadPublicDataFromDb = async () => {
       try {
-        const [capRes, pkgRes, promoRes, bkgRes] = await Promise.all([
+        const [capRes, pkgRes, promoRes, bkgRes, revRes] = await Promise.all([
           fetch("/api/capsters", { cache: "no-store" }),
           fetch("/api/packages", { cache: "no-store" }),
           fetch("/api/promos", { cache: "no-store" }),
           fetch("/api/bookings", { cache: "no-store" }),
+          fetch("/api/reviews", { cache: "no-store" }),
         ]);
 
         if (capRes.ok) {
           const d = await capRes.json();
           if (d.ok && Array.isArray(d.capsters)) setRegisteredCapsters(d.capsters);
+        }
+        if (revRes.ok) {
+          const d = await revRes.json();
+          if (d.ok && Array.isArray(d.reviews)) setCapsterReviews(d.reviews);
         }
         if (pkgRes.ok) {
           const d = await pkgRes.json();
@@ -1220,27 +1226,69 @@ export default function LandingPage() {
                         Belum ada capster terdaftar di cabang ini.
                       </div>
                     ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 select-none pointer-events-none">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5 select-none pointer-events-none">
                         {registeredCapsters
                           .filter((c) => c.branchId === selectedBranch)
-                          .map((cap) => (
-                            <div
-                              key={cap.id}
-                              className="p-3 bg-neutral-50 border-2 border-neutral-950 rounded-xl flex items-center gap-3"
-                            >
-                              <div className="w-8 h-8 rounded-full bg-neutral-900 text-white font-serif font-bold text-xs flex items-center justify-center flex-shrink-0">
-                                {cap.name.charAt(0)}
+                          .map((cap) => {
+                            const reviewsForCap = capsterReviews.filter(
+                              (r) =>
+                                r.capsterId === cap.id ||
+                                r.capsterName.toLowerCase() === cap.name.toLowerCase()
+                            );
+                            const avgRating =
+                              reviewsForCap.length > 0
+                                ? reviewsForCap.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) /
+                                  reviewsForCap.length
+                                : 0;
+
+                            return (
+                              <div
+                                key={cap.id}
+                                className="bg-white border-2 border-neutral-950 rounded-xl overflow-hidden shadow-[3px_3px_0px_#0a0a0a] flex flex-col"
+                              >
+                                <div className="h-36 sm:h-40 w-full bg-neutral-100 border-b-2 border-neutral-950 overflow-hidden">
+                                  <img
+                                    src={cap.photoUrl || "/images/monokromlogo.jpeg"}
+                                    alt={cap.name}
+                                    className="w-full h-full object-cover"
+                                  />
+                                </div>
+                                <div className="p-3 text-center min-w-0 flex-1 flex flex-col justify-between">
+                                  <div>
+                                    <span className="text-xs sm:text-sm font-bold text-neutral-900 block truncate">
+                                      {cap.name}
+                                    </span>
+                                    <span className="text-[10px] text-neutral-500 block truncate mt-0.5">
+                                      {cap.role}
+                                    </span>
+                                  </div>
+                                  <div className="mt-2 pt-2 border-t border-neutral-200 flex items-center justify-center gap-1">
+                                    {reviewsForCap.length > 0 ? (
+                                      <>
+                                        <svg
+                                          className="w-3.5 h-3.5 text-amber-500 flex-shrink-0"
+                                          viewBox="0 0 20 20"
+                                          fill="currentColor"
+                                        >
+                                          <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
+                                        </svg>
+                                        <span className="text-[11px] font-bold text-neutral-900">
+                                          {avgRating.toFixed(1)}
+                                        </span>
+                                        <span className="text-[10px] text-neutral-500">
+                                          ({reviewsForCap.length} ulasan)
+                                        </span>
+                                      </>
+                                    ) : (
+                                      <span className="text-[10px] text-neutral-400 font-medium">
+                                        Belum ada penilaian
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
                               </div>
-                              <div className="min-w-0">
-                                <span className="text-xs font-bold text-neutral-900 block truncate">
-                                  {cap.name}
-                                </span>
-                                <span className="text-[10px] text-neutral-500 block truncate">
-                                  {cap.role}
-                                </span>
-                              </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                       </div>
                     )}
                   </div>

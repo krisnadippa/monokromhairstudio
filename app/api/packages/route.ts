@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getServerSession } from "@/lib/auth";
+import { readJsonWithLimit, verifyCsrfOrigin } from "@/lib/security";
 
 export async function GET() {
   try {
@@ -23,19 +24,39 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  const session = await getServerSession();
-  if (!session || session.role === "capster") {
-    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 403 });
+  if (!verifyCsrfOrigin(req)) {
+    return NextResponse.json({ ok: false, error: "Forbidden origin." }, { status: 403 });
   }
 
+  const session = await getServerSession();
+  if (!session || session.role !== "super_admin") {
+    return NextResponse.json(
+      { ok: false, error: "Hanya Super Admin yang dapat mengubah katalog layanan." },
+      { status: 403 }
+    );
+  }
+
+  const parsed = await readJsonWithLimit<{
+    id?: unknown;
+    name?: unknown;
+    desc?: unknown;
+    duration?: unknown;
+    price?: unknown;
+  }>(req, 8192);
+  if (!parsed.ok) return parsed.response;
+
   try {
-    const body = await req.json();
+    const body = parsed.data;
     const sql = getDb();
-    const id = String(body.id || `PKG-${Date.now().toString().slice(-4)}`);
-    const name = String(body.name || "").trim();
-    const desc = String(body.desc || "").trim();
-    const duration = String(body.duration || "45 Min").trim();
-    const price = Number(body.price) || 0;
+    const id = String(body.id || `PKG-${Date.now().toString().slice(-4)}`).trim().slice(0, 30);
+    const name = String(body.name || "").trim().slice(0, 120);
+    const desc = String(body.desc || "").trim().slice(0, 300);
+    const duration = String(body.duration || "45 Min").trim().slice(0, 30);
+    const price = Math.max(0, Math.floor(Number(body.price) || 0));
+
+    if (!name) {
+      return NextResponse.json({ ok: false, error: "Nama paket wajib diisi." }, { status: 400 });
+    }
 
     await sql`
       INSERT INTO packages (id, name, description, duration, price)
@@ -55,14 +76,24 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+  if (!verifyCsrfOrigin(req)) {
+    return NextResponse.json({ ok: false, error: "Forbidden origin." }, { status: 403 });
+  }
+
   const session = await getServerSession();
-  if (!session || session.role === "capster") {
-    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 403 });
+  if (!session || session.role !== "super_admin") {
+    return NextResponse.json(
+      { ok: false, error: "Hanya Super Admin yang dapat menghapus katalog layanan." },
+      { status: 403 }
+    );
   }
 
   try {
     const { searchParams } = new URL(req.url);
     const id = String(searchParams.get("id") || "").trim();
+    if (!id) {
+      return NextResponse.json({ ok: false, error: "ID paket wajib diisi." }, { status: 400 });
+    }
     const sql = getDb();
     await sql`DELETE FROM packages WHERE id = ${id}`;
     return NextResponse.json({ ok: true });

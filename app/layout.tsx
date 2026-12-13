@@ -1,11 +1,24 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import SmoothScroll from "@/components/SmoothScroll";
+import PwaInstallPrompt from "@/components/PwaInstallPrompt";
+
+export const viewport: Viewport = {
+  themeColor: "#0a0a0a",
+  width: "device-width",
+  initialScale: 1,
+};
 
 export const metadata: Metadata = {
   title: "COMING SOON — MONOKROM HAIR STUDIO",
   description: "Editorial Hair Artistry • Contemporary Aesthetics. Monokrom Hair Studio Opening Soon in Karawang.",
   metadataBase: new URL("https://monokromhairstudio.com"),
+  applicationName: "Monokrom Hair Studio",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "Monokrom",
+  },
   icons: {
     icon: [
       { url: "/images/monokromlogo.jpeg", type: "image/jpeg" },
@@ -60,6 +73,7 @@ export default function RootLayout({
       </head>
       <body className="min-h-full flex flex-col bg-white text-zinc-900 font-sans selection:bg-zinc-900 selection:text-white antialiased overflow-x-clip">
         <SmoothScroll />
+        <PwaInstallPrompt />
         {children}
       </body>
     </html>

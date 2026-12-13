@@ -78,3 +78,52 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: "Gagal menyimpan presensi." }, { status: 500 });
   }
 }
+
+export async function PATCH(req: Request) {
+  if (!verifyCsrfOrigin(req)) {
+    return NextResponse.json({ ok: false, error: "Forbidden origin." }, { status: 403 });
+  }
+
+  const session = await getServerSession();
+  if (!session || session.role !== "branch_admin") {
+    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 403 });
+  }
+
+  const parsed = await readJsonWithLimit<{ id?: unknown }>(req, 4096);
+  if (!parsed.ok) return parsed.response;
+
+  try {
+    const id = String(parsed.data.id || "").trim();
+    if (!id) {
+      return NextResponse.json({ ok: false, error: "ID presensi wajib diisi." }, { status: 400 });
+    }
+
+    const branchId = session.branch === "cabang2" ? "cabang2" : "cabang1";
+    const clockOutWib =
+      new Date().toLocaleTimeString("id-ID", {
+        timeZone: "Asia/Jakarta",
+        hour: "2-digit",
+        minute: "2-digit",
+      }) + " WIB";
+
+    const sql = getDb();
+    const updated = await sql`
+      UPDATE attendance
+      SET clock_out = ${clockOutWib}
+      WHERE id = ${id} AND branch_id = ${branchId} AND clock_out = 'Belum'
+      RETURNING id, clock_out
+    `;
+
+    if (updated.length === 0) {
+      return NextResponse.json(
+        { ok: false, error: "Data presensi tidak ditemukan atau sudah absen pulang." },
+        { status: 404 }
+      );
+    }
+
+    return NextResponse.json({ ok: true, id, clockOut: String(updated[0].clock_out) });
+  } catch (err) {
+    console.error("PATCH /api/attendance error:", err);
+    return NextResponse.json({ ok: false, error: "Gagal mencatat absen pulang." }, { status: 500 });
+  }
+}

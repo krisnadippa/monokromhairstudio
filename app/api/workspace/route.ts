@@ -125,7 +125,16 @@ export async function GET() {
         bookingTime: b.booking_time,
         status: b.status,
         notes: b.notes || "",
-        createdAt: b.created_at ? new Date(String(b.created_at)).toLocaleString("id-ID") : "Hari Ini",
+        createdAt: b.created_at
+          ? new Date(String(b.created_at)).toLocaleString("id-ID", {
+              timeZone: "Asia/Jakarta",
+              day: "numeric",
+              month: "short",
+              year: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+            }) + " WIB"
+          : "Hari Ini",
       })),
       transactions: trxRows.map((t) => {
         const createdDt = t.created_at ? new Date(String(t.created_at)) : new Date();
@@ -149,6 +158,7 @@ export async function GET() {
           createdAtIso: createdDt.toISOString(),
           timestamp: t.created_at
             ? createdDt.toLocaleString("id-ID", {
+                timeZone: "Asia/Jakarta",
                 day: "numeric",
                 month: "short",
                 year: "numeric",
@@ -255,6 +265,7 @@ export async function GET() {
         totalSpent: isSuperAdmin ? Number(c.total_spent) || 0 : 0,
         lastVisitAt: c.last_visit_at
           ? new Date(String(c.last_visit_at)).toLocaleString("id-ID", {
+              timeZone: "Asia/Jakarta",
               day: "numeric",
               month: "short",
               year: "numeric",

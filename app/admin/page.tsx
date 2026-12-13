@@ -581,12 +581,12 @@ export default function AdminDashboardPage() {
   const [financeSelectedYear, setFinanceSelectedYear] = useState<number>(2026);
 
   useEffect(() => {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, "0");
-    const d = String(now.getDate()).padStart(2, "0");
+    const wibNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+    const y = wibNow.getUTCFullYear();
+    const m = String(wibNow.getUTCMonth() + 1).padStart(2, "0");
+    const d = String(wibNow.getUTCDate()).padStart(2, "0");
     setFinanceSelectedDate(`${y}-${m}-${d}`);
-    setFinanceSelectedMonth(now.getMonth() + 1);
+    setFinanceSelectedMonth(wibNow.getUTCMonth() + 1);
     setFinanceSelectedYear(y);
   }, []);
 
@@ -609,15 +609,24 @@ export default function AdminDashboardPage() {
         : "Studio 2 — Telukjambe";
 
     const now = new Date();
-    const currentHour = now.getHours();
-    const currentMin = now.getMinutes();
+    const wibNow = new Date(now.getTime() + 7 * 60 * 60 * 1000);
+    const currentHour = wibNow.getUTCHours();
+    const currentMin = wibNow.getUTCMinutes();
     const currentTotalMin = currentHour * 60 + currentMin;
     const [startH, startM] = studioSettings.attendanceStartTime.split(":").map(Number);
     const [endH, endM] = studioSettings.attendanceEndTime.split(":").map(Number);
     const startTotalMin = (startH || 10) * 60 + (startM || 0);
     const endTotalMin = (endH || 21) * 60 + (endM || 0);
     const isOvertime = currentTotalMin < startTotalMin || currentTotalMin >= endTotalMin;
-    const timeStr = `Hari ini, ${now.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })} WIB`;
+    const timeStr =
+      now.toLocaleString("id-ID", {
+        timeZone: "Asia/Jakarta",
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      }) + " WIB";
 
     const discount = promoDiscountAmount + loyaltyDiscountAmount;
     const finalAmount = finalTotalCart;
@@ -1731,20 +1740,32 @@ export default function AdminDashboardPage() {
       return;
     }
 
-    // 4. Periksa apakah sudah absen masuk hari ini
+    // 4. Periksa apakah sudah absen masuk pada tanggal hari ini (WIB)
+    const now = new Date();
+    const todayWibLabel = now.toLocaleDateString("id-ID", {
+      timeZone: "Asia/Jakarta",
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
     const alreadyClockedIn = attendanceList.some(
-      (a) => a.capsterId.toUpperCase() === inputId && a.date.includes("Hari Ini")
+      (a) => a.capsterId.toUpperCase() === inputId && a.date.includes(todayWibLabel)
     );
     if (alreadyClockedIn) {
-      setClockInError(`Capster ${foundCapster.name} (${foundCapster.id}) SUDAH melakukan presensi masuk hari ini!`);
+      setClockInError(`Capster ${foundCapster.name} (${foundCapster.id}) SUDAH melakukan presensi masuk tanggal ${todayWibLabel}!`);
       return;
     }
 
-    // 5. Cek jam masuk pagi (Batas toleransi sesuai General Settings)
-    const now = new Date();
-    const currentHours = now.getHours();
-    const currentMinutes = now.getMinutes();
-    const timeStr = now.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) + " WIB";
+    // 5. Cek jam masuk pagi (Batas toleransi sesuai General Settings dalam WIB)
+    const wibNow = new Date(now.getTime() + 7 * 60 * 60 * 1000);
+    const currentHours = wibNow.getUTCHours();
+    const currentMinutes = wibNow.getUTCMinutes();
+    const timeStr =
+      now.toLocaleTimeString("id-ID", {
+        timeZone: "Asia/Jakarta",
+        hour: "2-digit",
+        minute: "2-digit",
+      }) + " WIB";
 
     const [limitH, limitM] = studioSettings.attendanceStartTime.split(":").map(Number);
     const limitTotalMin = (limitH || 10) * 60 + (limitM || 0);
@@ -1762,7 +1783,7 @@ export default function AdminDashboardPage() {
       clockIn: timeStr,
       clockOut: "Belum",
       status,
-      date: `Hari Ini, ${now.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}`,
+      date: todayWibLabel,
       photoUrl: capturedPhoto,
       lateMinutes,
     };
@@ -1778,6 +1799,27 @@ export default function AdminDashboardPage() {
     );
     setClockInForm({ capsterId: "" });
     setCapturedPhoto(null);
+  };
+
+  const handleClockOut = async (attId: string) => {
+    try {
+      const res = await fetch("/api/attendance", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: attId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || "Gagal mencatat absen pulang.", "error");
+        return;
+      }
+      setAttendanceList((prev) =>
+        prev.map((a) => (a.id === attId ? { ...a, clockOut: data.clockOut || "Selesai" } : a))
+      );
+      showToast(`Absen pulang berhasil dicatat (${data.clockOut})!`);
+    } catch {
+      showToast("Koneksi gagal saat mencatat absen pulang.", "error");
+    }
   };
 
   // Filtered views based on selectedBranch & user role
@@ -1876,9 +1918,10 @@ export default function AdminDashboardPage() {
   const getLocalYmd = (isoStr?: string) => {
     const dt = isoStr ? new Date(isoStr) : new Date();
     if (Number.isNaN(dt.getTime())) return "";
-    const y = dt.getFullYear();
-    const m = String(dt.getMonth() + 1).padStart(2, "0");
-    const d = String(dt.getDate()).padStart(2, "0");
+    const wibDt = new Date(dt.getTime() + 7 * 60 * 60 * 1000);
+    const y = wibDt.getUTCFullYear();
+    const m = String(wibDt.getUTCMonth() + 1).padStart(2, "0");
+    const d = String(wibDt.getUTCDate()).padStart(2, "0");
     return `${y}-${m}-${d}`;
   };
 
@@ -4908,6 +4951,7 @@ export default function AdminDashboardPage() {
                         <th className="p-3.5">Cabang</th>
                         <th className="p-3.5">Posisi</th>
                         <th className="p-3.5">Jam Masuk</th>
+                        <th className="p-3.5">Jam Pulang</th>
                         <th className="p-3.5">Batas Pagi</th>
                         <th className="p-3.5">Status Kehadiran</th>
                       </tr>
@@ -4947,7 +4991,22 @@ export default function AdminDashboardPage() {
                           </td>
                           <td className="p-3.5 text-neutral-500">{att.role}</td>
                           <td className="p-3.5 font-mono font-bold text-neutral-900">{att.clockIn}</td>
-                          <td className="p-3.5 font-mono text-neutral-400">10:00 WIB</td>
+                          <td className="p-3.5 font-mono">
+                            {att.clockOut && att.clockOut !== "Belum" ? (
+                              <span className="font-bold text-neutral-900">{att.clockOut}</span>
+                            ) : user.role === "branch_admin" ? (
+                              <button
+                                type="button"
+                                onClick={() => handleClockOut(att.id)}
+                                className="px-2.5 py-1 bg-neutral-950 hover:bg-neutral-800 text-white text-[10px] font-bold rounded-xl cursor-pointer transition-colors"
+                              >
+                                Absen Pulang
+                              </button>
+                            ) : (
+                              <span className="text-neutral-400">Belum</span>
+                            )}
+                          </td>
+                          <td className="p-3.5 font-mono text-neutral-400">{studioSettings.attendanceStartTime} WIB</td>
                           <td className="p-3.5">
                             <span
                               className={`px-2.5 py-0.5 rounded-xl text-[10px] font-bold inline-flex items-center gap-1 ${

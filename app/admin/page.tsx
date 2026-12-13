@@ -269,11 +269,15 @@ export default function AdminDashboardPage() {
     attendanceEndTime: string;
     loyaltyTargetCuts: number;
     maxKasbonAmount: number;
+    whatsappCabang1: string;
+    whatsappCabang2: string;
   }>({
     attendanceStartTime: "10:00",
     attendanceEndTime: "21:00",
     loyaltyTargetCuts: 6,
     maxKasbonAmount: 500000,
+    whatsappCabang1: "",
+    whatsappCabang2: "",
   });
   const [lastSavedStudioSettings, setLastSavedStudioSettings] = useState(studioSettings);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
@@ -304,6 +308,12 @@ export default function AdminDashboardPage() {
       }
       if (studioSettings.maxKasbonAmount !== lastSavedStudioSettings.maxKasbonAmount) {
         changedParts.push("Maksimal Kasbon");
+      }
+      if (
+        studioSettings.whatsappCabang1 !== lastSavedStudioSettings.whatsappCabang1 ||
+        studioSettings.whatsappCabang2 !== lastSavedStudioSettings.whatsappCabang2
+      ) {
+        changedParts.push("WhatsApp Cabang");
       }
 
       const nextSaved = data.settings || studioSettings;
@@ -5667,6 +5677,50 @@ export default function AdminDashboardPage() {
                       <p className="text-[11px] text-neutral-500 mt-2">
                         Jika total kasbon aktif (Menunggu / Disetujui) capster mencapai <strong className="text-neutral-900">Rp {studioSettings.maxKasbonAmount.toLocaleString("id-ID")}</strong>, akun capster tidak dapat mengajukan kasbon lagi.
                       </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="p-4 bg-neutral-50 border-2 border-neutral-950 rounded-xl">
+                        <label className="block text-[11px] uppercase tracking-wider font-bold text-neutral-800 mb-1.5">
+                          No. WhatsApp Studio 1 (Syeh Quro)
+                        </label>
+                        <input
+                          type="tel"
+                          value={studioSettings.whatsappCabang1}
+                          onChange={(e) =>
+                            setStudioSettings((prev) => ({
+                              ...prev,
+                              whatsappCabang1: e.target.value,
+                            }))
+                          }
+                          placeholder="Contoh: 081234567890"
+                          className="w-full px-3.5 py-2.5 bg-white border-2 border-neutral-950 rounded-xl text-sm font-mono font-bold text-neutral-950 focus:outline-none"
+                        />
+                        <p className="text-[11px] text-neutral-500 mt-2">
+                          Tujuan tombol &ldquo;Konfirmasi via WhatsApp&rdquo; untuk booking Cabang 1.
+                        </p>
+                      </div>
+
+                      <div className="p-4 bg-neutral-50 border-2 border-neutral-950 rounded-xl">
+                        <label className="block text-[11px] uppercase tracking-wider font-bold text-neutral-800 mb-1.5">
+                          No. WhatsApp Studio 2 (Telukjambe)
+                        </label>
+                        <input
+                          type="tel"
+                          value={studioSettings.whatsappCabang2}
+                          onChange={(e) =>
+                            setStudioSettings((prev) => ({
+                              ...prev,
+                              whatsappCabang2: e.target.value,
+                            }))
+                          }
+                          placeholder="Contoh: 081234567890"
+                          className="w-full px-3.5 py-2.5 bg-white border-2 border-neutral-950 rounded-xl text-sm font-mono font-bold text-neutral-950 focus:outline-none"
+                        />
+                        <p className="text-[11px] text-neutral-500 mt-2">
+                          Tujuan tombol &ldquo;Konfirmasi via WhatsApp&rdquo; untuk booking Cabang 2.
+                        </p>
+                      </div>
                     </div>
 
                   <div className="p-4 bg-neutral-950 text-white rounded-xl border-2 border-neutral-950 text-xs space-y-1">

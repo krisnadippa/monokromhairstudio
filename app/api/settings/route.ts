@@ -3,11 +3,17 @@ import { getDb } from "@/lib/db";
 import { getServerSession } from "@/lib/auth";
 import { readJsonWithLimit, verifyCsrfOrigin } from "@/lib/security";
 
+function normalizeWaDigits(raw: unknown): string {
+  const digits = String(raw || "").replace(/\D/g, "").slice(0, 20);
+  if (!digits) return "";
+  return digits.startsWith("0") ? `62${digits.slice(1)}` : digits;
+}
+
 export async function GET() {
   try {
     const sql = getDb();
     const rows = await sql`
-      SELECT attendance_start_time, attendance_end_time, loyalty_target_cuts, max_kasbon_amount
+      SELECT attendance_start_time, attendance_end_time, loyalty_target_cuts, max_kasbon_amount, whatsapp_cabang1, whatsapp_cabang2
       FROM studio_settings
       WHERE id = 'default'
       LIMIT 1
@@ -20,13 +26,22 @@ export async function GET() {
         attendanceEndTime: row?.attendance_end_time || "21:00",
         loyaltyTargetCuts: Number(row?.loyalty_target_cuts) || 6,
         maxKasbonAmount: Number(row?.max_kasbon_amount) || 500000,
+        whatsappCabang1: String(row?.whatsapp_cabang1 || ""),
+        whatsappCabang2: String(row?.whatsapp_cabang2 || ""),
       },
     });
   } catch (err) {
     console.error("GET /api/settings error:", err);
     return NextResponse.json({
       ok: true,
-      settings: { attendanceStartTime: "10:00", attendanceEndTime: "21:00", loyaltyTargetCuts: 6, maxKasbonAmount: 500000 },
+      settings: {
+        attendanceStartTime: "10:00",
+        attendanceEndTime: "21:00",
+        loyaltyTargetCuts: 6,
+        maxKasbonAmount: 500000,
+        whatsappCabang1: "",
+        whatsappCabang2: "",
+      },
     });
   }
 }
@@ -50,6 +65,8 @@ export async function POST(req: Request) {
     const endTime = String(body.attendanceEndTime || "").trim();
     const loyaltyTargetCuts = Math.max(1, Number(body.loyaltyTargetCuts) || 6);
     const maxKasbonAmount = Math.max(0, Number(body.maxKasbonAmount) ?? 500000);
+    const whatsappCabang1 = normalizeWaDigits(body.whatsappCabang1);
+    const whatsappCabang2 = normalizeWaDigits(body.whatsappCabang2);
 
     if (!/^\d{2}:\d{2}$/.test(startTime) || !/^\d{2}:\d{2}$/.test(endTime)) {
       return NextResponse.json({ ok: false, error: "Format jam harus HH:MM (contoh: 10:00)." }, { status: 400 });
@@ -63,23 +80,27 @@ export async function POST(req: Request) {
         attendance_end_time VARCHAR(10) NOT NULL DEFAULT '21:00',
         loyalty_target_cuts INTEGER NOT NULL DEFAULT 6,
         max_kasbon_amount INTEGER NOT NULL DEFAULT 500000,
+        whatsapp_cabang1 VARCHAR(30) NOT NULL DEFAULT '',
+        whatsapp_cabang2 VARCHAR(30) NOT NULL DEFAULT '',
         updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
       )
     `;
     await sql`
-      INSERT INTO studio_settings (id, attendance_start_time, attendance_end_time, loyalty_target_cuts, max_kasbon_amount, updated_at)
-      VALUES ('default', ${startTime}, ${endTime}, ${loyaltyTargetCuts}, ${maxKasbonAmount}, NOW())
+      INSERT INTO studio_settings (id, attendance_start_time, attendance_end_time, loyalty_target_cuts, max_kasbon_amount, whatsapp_cabang1, whatsapp_cabang2, updated_at)
+      VALUES ('default', ${startTime}, ${endTime}, ${loyaltyTargetCuts}, ${maxKasbonAmount}, ${whatsappCabang1}, ${whatsappCabang2}, NOW())
       ON CONFLICT (id) DO UPDATE SET
         attendance_start_time = EXCLUDED.attendance_start_time,
         attendance_end_time = EXCLUDED.attendance_end_time,
         loyalty_target_cuts = EXCLUDED.loyalty_target_cuts,
         max_kasbon_amount = EXCLUDED.max_kasbon_amount,
+        whatsapp_cabang1 = EXCLUDED.whatsapp_cabang1,
+        whatsapp_cabang2 = EXCLUDED.whatsapp_cabang2,
         updated_at = NOW()
     `;
 
     return NextResponse.json({
       ok: true,
-      settings: { attendanceStartTime: startTime, attendanceEndTime: endTime, loyaltyTargetCuts, maxKasbonAmount },
+      settings: { attendanceStartTime: startTime, attendanceEndTime: endTime, loyaltyTargetCuts, maxKasbonAmount, whatsappCabang1, whatsappCabang2 },
     });
   } catch (err) {
     console.error("POST /api/settings error:", err);

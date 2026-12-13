@@ -355,6 +355,10 @@ export default function LandingPage() {
 
   const [registeredCapsters, setRegisteredCapsters] = useState<RegisteredCapster[]>([]);
   const [capsterReviews, setCapsterReviews] = useState<CapsterReviewItem[]>([]);
+  const [branchWaNumbers, setBranchWaNumbers] = useState<{ cabang1: string; cabang2: string }>({
+    cabang1: "",
+    cabang2: "",
+  });
   const [storedBookings, setStoredBookings] = useState<Array<{
     id: string;
     branchId: string;
@@ -363,6 +367,7 @@ export default function LandingPage() {
     status: string;
   }>>([]);
   const [todayStr, setTodayStr] = useState<string>("");
+  const [nowMinutesWib, setNowMinutesWib] = useState<number>(-1);
   const [calendarYear, setCalendarYear] = useState<number>(2026);
   const [calendarMonth, setCalendarMonth] = useState<number>(11); // 0-indexed
   const [isCalendarOpen, setIsCalendarOpen] = useState<boolean>(false);
@@ -556,13 +561,24 @@ export default function LandingPage() {
   useEffect(() => {
     const loadPublicDataFromDb = async () => {
       try {
-        const [capRes, pkgRes, promoRes, bkgRes, revRes] = await Promise.all([
+        const [capRes, pkgRes, promoRes, bkgRes, revRes, setRes] = await Promise.all([
           fetch("/api/capsters", { cache: "no-store" }),
           fetch("/api/packages", { cache: "no-store" }),
           fetch("/api/promos", { cache: "no-store" }),
           fetch("/api/bookings", { cache: "no-store" }),
           fetch("/api/reviews", { cache: "no-store" }),
+          fetch("/api/settings", { cache: "no-store" }),
         ]);
+
+        if (setRes.ok) {
+          const d = await setRes.json();
+          if (d.ok && d.settings) {
+            setBranchWaNumbers({
+              cabang1: String(d.settings.whatsappCabang1 || ""),
+              cabang2: String(d.settings.whatsappCabang2 || ""),
+            });
+          }
+        }
 
         if (capRes.ok) {
           const d = await capRes.json();
@@ -701,6 +717,16 @@ export default function LandingPage() {
   };
 
   useEffect(() => {
+    const updateWibClock = () => {
+      const wib = new Date(Date.now() + 7 * 60 * 60 * 1000);
+      setNowMinutesWib(wib.getUTCHours() * 60 + wib.getUTCMinutes());
+    };
+    updateWibClock();
+    const clockTimer = setInterval(updateWibClock, 60000);
+    return () => clearInterval(clockTimer);
+  }, []);
+
+  useEffect(() => {
     // Set default date to today (YYYY-MM-DD) & quick date buttons safely on client
     const now = new Date();
     const y = now.getFullYear();
@@ -751,6 +777,10 @@ export default function LandingPage() {
 
   const handleBookingSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSlotTooSoon(selectedTime)) {
+      alert("Booking hari ini minimal 2 jam dari waktu sekarang. Silakan pilih slot jam lain atau tanggal besok.");
+      return;
+    }
 
     const branchLabel =
       selectedBranch === "cabang1"
@@ -812,7 +842,13 @@ export default function LandingPage() {
       `------------------------------------------%0A` +
       `_Mohon konfirmasi ketersediaan jadwal. Terima kasih!_`;
 
-    window.open(`https://wa.me/?text=${message}`, "_blank");
+    const rawWa = selectedBranch === "cabang2" ? branchWaNumbers.cabang2 : branchWaNumbers.cabang1;
+    const cleanWa = rawWa.replace(/\D/g, "");
+    const targetWa = cleanWa.startsWith("0") ? `62${cleanWa.slice(1)}` : cleanWa;
+    window.open(
+      targetWa ? `https://wa.me/${targetWa}?text=${message}` : `https://wa.me/?text=${message}`,
+      "_blank"
+    );
   };
 
   const branchCapsterCount = registeredCapsters.filter((c) => c.branchId === selectedBranch).length;
@@ -825,6 +861,13 @@ export default function LandingPage() {
         b.status !== "Dibatalkan" &&
         (b.bookingTime || "").startsWith(slot)
     ).length;
+
+  const isSlotTooSoon = (slot: string, targetDate = selectedDate) => {
+    if (!todayStr || targetDate !== todayStr || nowMinutesWib < 0) return false;
+    const [h, m] = slot.split(":").map(Number);
+    const slotMin = (h || 0) * 60 + (m || 0);
+    return slotMin < nowMinutesWib + 120;
+  };
 
   const activeService = servicesList.find((s) => s.id === selectedService) || servicesList[0] || { id: "", name: "Belum ada paket", desc: "", duration: "-", price: "Rp 0" };
 
@@ -1479,6 +1522,12 @@ export default function LandingPage() {
                                       onClick={() => {
                                         setSelectedDate(dateVal);
                                         setIsCalendarOpen(false);
+                                        if (isSlotTooSoon(selectedTime, dateVal)) {
+                                          const firstValid = TIME_SLOTS.find(
+                                            (slot) => !isSlotTooSoon(slot, dateVal) && getSlotBookedCount(slot) < maxSlotCapacity
+                                          );
+                                          if (firstValid) setSelectedTime(firstValid);
+                                        }
                                         triggerSummaryUpdate();
                                       }}
                                       className={`h-9 text-xs font-mono font-bold border transition-all flex items-center justify-center ${
@@ -1521,43 +1570,54 @@ export default function LandingPage() {
                         {TIME_SLOTS.map((t) => {
                           const bookedCount = getSlotBookedCount(t);
                           const isFull = bookedCount >= maxSlotCapacity;
-                          const isSelected = selectedTime === t && !isFull;
+                          const tooSoon = isSlotTooSoon(t);
+                          const isDisabled = isFull || tooSoon;
+                          const isSelected = selectedTime === t && !isDisabled;
                           return (
                             <button
                               key={t}
                               type="button"
-                              disabled={isFull}
+                              disabled={isDisabled}
                               onClick={() => {
-                                if (isFull) return;
+                                if (isDisabled) return;
                                 setSelectedTime(t);
                                 triggerSummaryUpdate();
                               }}
                               className={`py-2 px-1.5 border-2 text-center transition-all rounded-xl flex flex-col items-center justify-center ${
-                                isFull
+                                isDisabled
                                   ? "bg-neutral-200 text-neutral-500 border-neutral-400 cursor-not-allowed opacity-75"
                                   : isSelected
                                   ? "bg-neutral-950 text-white border-neutral-950 shadow-[3px_3px_0px_#525252] cursor-pointer"
                                   : "bg-white text-neutral-950 border-neutral-950 hover:bg-neutral-100 shadow-[2px_2px_0px_#0a0a0a] cursor-pointer"
                               }`}
                             >
-                              <span className={`text-xs font-mono font-extrabold ${isFull ? "line-through" : ""}`}>
+                              <span className={`text-xs font-mono font-extrabold ${isDisabled ? "line-through" : ""}`}>
                                 {t}
                               </span>
                               <span
                                 className={`text-[9px] font-bold uppercase tracking-wider mt-0.5 ${
                                   isFull
                                     ? "text-rose-700"
+                                    : tooSoon
+                                    ? "text-neutral-600"
                                     : isSelected
                                     ? "text-neutral-300"
                                     : "text-neutral-500"
                                 }`}
                               >
-                                {isFull ? `PENUH (${bookedCount}/${maxSlotCapacity})` : `Sisa ${maxSlotCapacity - bookedCount}`}
+                                {isFull
+                                  ? `PENUH (${bookedCount}/${maxSlotCapacity})`
+                                  : tooSoon
+                                  ? "TIDAK TERSEDIA"
+                                  : `Sisa ${maxSlotCapacity - bookedCount}`}
                               </span>
                             </button>
                           );
                         })}
                       </div>
+                      <p className="text-[10px] text-neutral-500 font-medium mt-1">
+                        * Booking hari ini minimal 2 jam dari waktu sekarang agar tidak bertumpuk dengan pelanggan walk-in.
+                      </p>
                     </div>
                   </div>
                 </div>
@@ -1853,19 +1913,44 @@ export default function LandingPage() {
 
                 <div>
                   <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
-                    Rating Kepuasan (1 - 5) *
+                    Rating Kepuasan *
                   </label>
-                  <select
-                    value={reviewForm.rating}
-                    onChange={(e) => setReviewForm({ ...reviewForm, rating: Number(e.target.value) })}
-                    className="w-full px-3 py-2.5 border-2 border-neutral-950 rounded-xl text-xs bg-white font-bold focus:outline-none focus:border-neutral-900"
-                  >
-                    <option value={5}>5.0 — Sangat Memuaskan</option>
-                    <option value={4}>4.0 — Memuaskan</option>
-                    <option value={3}>3.0 — Cukup Baik</option>
-                    <option value={2}>2.0 — Kurang</option>
-                    <option value={1}>1.0 — Perlu Perbaikan</option>
-                  </select>
+                  <div className="flex items-center justify-center sm:justify-start gap-2 px-3 py-2 border-2 border-neutral-950 rounded-xl bg-white">
+                    {[1, 2, 3, 4, 5].map((star) => {
+                      const active = star <= Number(reviewForm.rating);
+                      return (
+                        <button
+                          key={star}
+                          type="button"
+                          onClick={() => setReviewForm({ ...reviewForm, rating: star })}
+                          aria-label={`Beri rating ${star} bintang`}
+                          className="p-0.5 cursor-pointer transition-transform hover:scale-110 active:scale-95"
+                        >
+                          <svg
+                            className={`w-6 h-6 transition-colors ${
+                              active ? "text-amber-500" : "text-neutral-300 hover:text-amber-300"
+                            }`}
+                            viewBox="0 0 20 20"
+                            fill="currentColor"
+                          >
+                            <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
+                          </svg>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span className="block text-[10px] font-semibold text-neutral-600 mt-1">
+                    {reviewForm.rating}/5 —{" "}
+                    {reviewForm.rating === 5
+                      ? "Sangat Memuaskan"
+                      : reviewForm.rating === 4
+                      ? "Memuaskan"
+                      : reviewForm.rating === 3
+                      ? "Cukup Baik"
+                      : reviewForm.rating === 2
+                      ? "Kurang"
+                      : "Perlu Perbaikan"}
+                  </span>
                 </div>
               </div>
 

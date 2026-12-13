@@ -96,7 +96,7 @@ export async function GET() {
           : sql`SELECT id, name, phone, branch_id, stamps_count, last_visit_at FROM customers ORDER BY last_visit_at DESC`
       ),
       safeQuery("studio_settings", () =>
-        sql`SELECT attendance_start_time, attendance_end_time, loyalty_target_cuts, max_kasbon_amount FROM studio_settings WHERE id = 'default' LIMIT 1`
+        sql`SELECT attendance_start_time, attendance_end_time, loyalty_target_cuts, max_kasbon_amount, whatsapp_cabang1, whatsapp_cabang2 FROM studio_settings WHERE id = 'default' LIMIT 1`
       ),
     ]);
 
@@ -104,6 +104,8 @@ export async function GET() {
     const attendanceEndTime = String(settingsRows[0]?.attendance_end_time || "21:00");
     const loyaltyTargetCuts = Math.max(1, Number(settingsRows[0]?.loyalty_target_cuts) || 6);
     const maxKasbonAmount = Number(settingsRows[0]?.max_kasbon_amount) || 500000;
+    const whatsappCabang1 = String(settingsRows[0]?.whatsapp_cabang1 || "");
+    const whatsappCabang2 = String(settingsRows[0]?.whatsapp_cabang2 || "");
     const [startH, startM] = attendanceStartTime.split(":").map(Number);
     const [endH, endM] = attendanceEndTime.split(":").map(Number);
     const startTotalMin = (startH || 10) * 60 + (startM || 0);
@@ -266,6 +268,8 @@ export async function GET() {
         attendanceEndTime,
         loyaltyTargetCuts,
         maxKasbonAmount,
+        whatsappCabang1,
+        whatsappCabang2,
       },
     },
     {

@@ -103,6 +103,22 @@ export async function POST(req: Request) {
     }
     const normalizedTime = bookingTime.endsWith("WIB") ? bookingTime : `${bookingTime} WIB`;
 
+    // Enforce minimum 2-hour lead time for same-day bookings (avoid walk-in queue overlap)
+    if (bookingDate === todayWib) {
+      const [slotH, slotM] = normalizedTime.slice(0, 5).split(":").map(Number);
+      const slotMinutes = (slotH || 0) * 60 + (slotM || 0);
+      const nowMinutesWib = nowWib.getUTCHours() * 60 + nowWib.getUTCMinutes();
+      if (slotMinutes < nowMinutesWib + 120) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: "Booking hari ini minimal 2 jam dari waktu sekarang (untuk menghindari antrean walk-in).",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     const pool = getPool();
     const client = await pool.connect();
 

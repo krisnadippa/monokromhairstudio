@@ -34,6 +34,7 @@ export async function GET() {
       kasbonRows,
       reviewRows,
       capsterRows,
+      capsterCommRows,
       customerRows,
       settingsRows,
     ] = await Promise.all([
@@ -88,6 +89,9 @@ export async function GET() {
           ? sql`SELECT id, name, branch_id, branch_name, role, photo_url FROM capsters WHERE branch_id = ${branch} ORDER BY id ASC`
           : sql`SELECT id, name, branch_id, branch_name, role, base_monthly_pay, service_commission_rate, service_commission_type, product_commission_rate, product_commission_type, treatment_commissions, photo_url FROM capsters WHERE id = ${session.capsterId || session.id} ORDER BY id ASC`
       ),
+      safeQuery("capster_comm_rules", () =>
+        sql`SELECT name, service_commission_rate, service_commission_type, product_commission_rate, product_commission_type, treatment_commissions FROM capsters`
+      ),
       safeQuery("customers", () =>
         isCapster
           ? Promise.resolve([])
@@ -141,6 +145,58 @@ export async function GET() {
         const wibHour = (createdDt.getUTCHours() + 7) % 24;
         const wibMin = createdDt.getUTCMinutes();
         const trxTotalMin = wibHour * 60 + wibMin;
+        const isOvertime = trxTotalMin < startTotalMin || trxTotalMin >= endTotalMin;
+        const parsedItems: { id?: string; name: string; price: number; quantity: number }[] =
+          typeof t.items === "string" ? JSON.parse(t.items) : t.items || [];
+        const totalAmt = Number(t.total_amount) || 0;
+        const capNameLower = String(t.capster_name || "").toLowerCase();
+        const capRule = capsterCommRows.find(
+          (c) =>
+            capNameLower.includes(String(c.name || "").split(" ")[0].toLowerCase()) ||
+            String(c.name || "").toLowerCase() === capNameLower
+        );
+        let capsterCommission = 0;
+        if (capRule && t.status === "Lunas") {
+          const treatRules: { serviceName: string; type: "percent" | "fixed"; value: number }[] = Array.isArray(capRule.treatment_commissions)
+            ? capRule.treatment_commissions
+            : typeof capRule.treatment_commissions === "string"
+            ? JSON.parse(capRule.treatment_commissions)
+            : [];
+          for (const item of parsedItems) {
+            const qty = Number(item.quantity) || 1;
+            const price = Number(item.price) || 0;
+            const isProduct = String(item.id || "").startsWith("ST-");
+            if (isProduct) {
+              const pRate = Number(capRule.product_commission_rate) || 0;
+              capsterCommission +=
+                capRule.product_commission_type === "fixed"
+                  ? pRate * qty
+                  : Math.round((price * qty * pRate) / 100);
+            } else {
+              const itemLower = item.name.trim().toLowerCase();
+              const matchedTreat =
+                treatRules.find((r) => r.serviceName.trim().toLowerCase() === itemLower) ||
+                treatRules.find(
+                  (r) =>
+                    itemLower.includes(r.serviceName.trim().toLowerCase()) ||
+                    r.serviceName.trim().toLowerCase().includes(itemLower)
+                );
+              if (matchedTreat) {
+                capsterCommission +=
+                  matchedTreat.type === "fixed"
+                    ? (Number(matchedTreat.value) || 0) * qty
+                    : Math.round((price * qty * (Number(matchedTreat.value) || 0)) / 100);
+              }
+            }
+          }
+          if (isOvertime) {
+            const sRate = Number(capRule.service_commission_rate) || 0;
+            capsterCommission +=
+              capRule.service_commission_type === "fixed"
+                ? sRate
+                : Math.round((totalAmt * sRate) / 100);
+          }
+        }
         return {
           id: t.id,
           invoiceNo: t.invoice_no,
@@ -148,11 +204,12 @@ export async function GET() {
           branchName: t.branch_name,
           customerName: t.customer_name,
           capsterName: t.capster_name,
-          items: typeof t.items === "string" ? JSON.parse(t.items) : t.items,
-          totalAmount: Number(t.total_amount),
+          items: parsedItems,
+          totalAmount: totalAmt,
+          capsterCommission,
           discountAmount: t.discount_amount ? Number(t.discount_amount) : undefined,
           promoCode: t.promo_code || undefined,
-          isOvertime: trxTotalMin < startTotalMin || trxTotalMin >= endTotalMin,
+          isOvertime,
           paymentMethod: t.payment_method,
           status: t.status,
           createdAtIso: createdDt.toISOString(),

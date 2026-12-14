@@ -85,10 +85,11 @@ export interface TransactionItem {
   capsterName: string;
   items: { name: string; price: number; quantity: number }[];
   totalAmount: number;
+  capsterCommission?: number;
   discountAmount?: number;
   promoCode?: string;
   isOvertime?: boolean;
-  paymentMethod: "QRIS" | "Tunai" | "Transfer";
+  paymentMethod: string;
   status: "Lunas" | "Dibatalkan";
   createdAtIso?: string;
   timestamp: string;
@@ -164,6 +165,17 @@ export default function AdminDashboardPage() {
   });
 
   const [selectedBranch, setSelectedBranch] = useState<BranchId>("all");
+  const [posBranch, setPosBranch] = useState<"cabang1" | "cabang2">("cabang1");
+  const activePosBranch: "cabang1" | "cabang2" =
+    user.role === "super_admin"
+      ? selectedBranch === "cabang2"
+        ? "cabang2"
+        : selectedBranch === "cabang1"
+        ? "cabang1"
+        : posBranch
+      : user.branch === "cabang2"
+      ? "cabang2"
+      : "cabang1";
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
@@ -248,7 +260,10 @@ export default function AdminDashboardPage() {
   // POS State
   const [cart, setCart] = useState<PosCartItem[]>([]);
   const [selectedCapsterPos, setSelectedCapsterPos] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState<"QRIS" | "Tunai" | "Transfer">("QRIS");
+  const [paymentMethod, setPaymentMethod] = useState<"QRIS" | "Tunai" | "Transfer" | "Split">("QRIS");
+  const [splitMethod1, setSplitMethod1] = useState<"QRIS" | "Tunai" | "Transfer">("QRIS");
+  const [splitMethod2, setSplitMethod2] = useState<"QRIS" | "Tunai" | "Transfer">("Tunai");
+  const [splitAmount1, setSplitAmount1] = useState<number>(0);
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [customerList, setCustomerList] = useState<
@@ -422,6 +437,9 @@ export default function AdminDashboardPage() {
       : null;
   const loyaltyTarget = Math.max(1, studioSettings.loyaltyTargetCuts || 6);
   const loyaltyEligible = Boolean(matchedLoyaltyCustomer && matchedLoyaltyCustomer.stampsCount >= loyaltyTarget);
+  const hasRegularHaircutInCart = cart.some(
+    (i) => i.type === "service" && i.name.trim().toLowerCase() === "haircut"
+  );
   const firstServiceInCart = cart.find((i) => i.type === "service") || cart[0];
   const loyaltyDiscountAmount =
     loyaltyEligible && redeemLoyaltyFree && firstServiceInCart
@@ -453,10 +471,9 @@ export default function AdminDashboardPage() {
       });
       return;
     }
-    const currentBranchContext = user.role === "capster" ? user.branch : selectedBranch;
+    const currentBranchContext = activePosBranch;
     if (
       found.branchId !== "all" &&
-      currentBranchContext !== "all" &&
       found.branchId !== currentBranchContext
     ) {
       setPromoFeedback({
@@ -596,12 +613,7 @@ export default function AdminDashboardPage() {
       return;
     }
     const receiptNo = `INV-${Date.now().toString().slice(-6)}`;
-    const branchForTrx: "cabang1" | "cabang2" =
-      user.role === "capster"
-        ? (user.branch as "cabang1" | "cabang2")
-        : selectedBranch === "cabang2"
-        ? "cabang2"
-        : "cabang1";
+    const branchForTrx: "cabang1" | "cabang2" = activePosBranch;
 
     const branchNameForTrx =
       branchForTrx === "cabang1"
@@ -630,6 +642,23 @@ export default function AdminDashboardPage() {
 
     const discount = promoDiscountAmount + loyaltyDiscountAmount;
     const finalAmount = finalTotalCart;
+    const splitAmount2 = Math.max(0, finalAmount - splitAmount1);
+    const isUsingSplit = paymentMethod === "Split" && finalAmount > 0;
+    if (isUsingSplit) {
+      if (splitMethod1 === splitMethod2) {
+        showToast("Pilih 2 metode pembayaran yang berbeda untuk Split Payment!", "error");
+        return;
+      }
+      if (splitAmount1 <= 0 || splitAmount2 <= 0) {
+        showToast("Nominal Pembayaran 1 dan Pembayaran 2 harus lebih dari Rp 0!", "error");
+        return;
+      }
+    }
+    const paymentLabelForClient = isUsingSplit
+      ? `Split (${splitMethod1} Rp ${splitAmount1.toLocaleString("id-ID")} + ${splitMethod2} Rp ${splitAmount2.toLocaleString("id-ID")})`
+      : paymentMethod === "Split"
+      ? "QRIS"
+      : paymentMethod;
 
     const groupedItems = Object.values(
       cart.reduce((acc, item) => {
@@ -657,7 +686,7 @@ export default function AdminDashboardPage() {
         ? "LOYALTY-6X-GRATIS"
         : undefined,
       isOvertime,
-      paymentMethod: paymentMethod,
+      paymentMethod: paymentLabelForClient,
       status: "Lunas",
       createdAtIso: new Date().toISOString(),
       timestamp: timeStr,
@@ -670,6 +699,15 @@ export default function AdminDashboardPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...newTrx,
+          paymentMethod: isUsingSplit ? "Split" : paymentLabelForClient,
+          ...(isUsingSplit
+            ? {
+                splitPayments: [
+                  { method: splitMethod1, amount: splitAmount1 },
+                  { method: splitMethod2, amount: splitAmount2 },
+                ],
+              }
+            : {}),
           customerPhone: customerPhone.trim(),
           redeemLoyaltyFree: loyaltyEligible && redeemLoyaltyFree,
         }),
@@ -687,6 +725,7 @@ export default function AdminDashboardPage() {
         totalAmount: typeof resData.totalAmount === "number" ? resData.totalAmount : finalAmount,
         discountAmount: typeof resData.discountAmount === "number" && resData.discountAmount > 0 ? resData.discountAmount : undefined,
         promoCode: resData.promoCode || newTrx.promoCode,
+        paymentMethod: resData.paymentMethod || newTrx.paymentMethod,
         items: Array.isArray(resData.items) ? resData.items : groupedItems,
       };
 
@@ -700,7 +739,7 @@ export default function AdminDashboardPage() {
       refreshWorkspaceFromDb();
 
       setPosSuccessMsg(
-        `Transaksi Berhasil! [${verifiedTrx.invoiceNo}] Total: Rp ${verifiedTrx.totalAmount.toLocaleString("id-ID")} (${paymentMethod})${
+        `Transaksi Berhasil! [${verifiedTrx.invoiceNo}] Total: Rp ${verifiedTrx.totalAmount.toLocaleString("id-ID")} (${verifiedTrx.paymentMethod})${
           appliedPromo ? ` - Diskon Voucher ${appliedPromo.code}: Rp ${(verifiedTrx.discountAmount || 0).toLocaleString("id-ID")}` : ""
         }${loyaltyDiscountAmount > 0 ? " (Klaim Gratis Cukur Loyalty - Cap Reset ke 0)" : ""}`
       );
@@ -708,6 +747,7 @@ export default function AdminDashboardPage() {
       setCustomerName("");
       setCustomerPhone("");
       setRedeemLoyaltyFree(false);
+      setSplitAmount1(0);
     } catch {
       showToast("Koneksi gagal saat menyimpan transaksi.", "error");
       return;
@@ -1487,14 +1527,17 @@ export default function AdminDashboardPage() {
 
   useEffect(() => {
     if (!isAuthChecked) return;
+    let lastSyncAt = Date.now();
     refreshWorkspaceFromDb();
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") {
+        lastSyncAt = Date.now();
         refreshWorkspaceFromDb();
       }
-    }, 30000);
+    }, 60000);
     const onVisible = () => {
-      if (document.visibilityState === "visible") {
+      if (document.visibilityState === "visible" && Date.now() - lastSyncAt >= 15000) {
+        lastSyncAt = Date.now();
         refreshWorkspaceFromDb();
       }
     };
@@ -1860,9 +1903,34 @@ export default function AdminDashboardPage() {
     return matchBranch && matchCapsterPersonal && matchStatus && matchSearch;
   });
 
+  const getPaymentSplitSummary = (methodStr: string, totalAmt: number) => {
+    if (methodStr.startsWith("Split")) {
+      let tunai = 0;
+      let nonTunai = 0;
+      const matches = methodStr.matchAll(/(QRIS|Tunai|Transfer)\s+Rp\s+([\d.]+)/gi);
+      for (const m of matches) {
+        const method = m[1].toLowerCase();
+        const amt = Number(m[2].replace(/\./g, "")) || 0;
+        if (method === "tunai") tunai += amt;
+        else nonTunai += amt;
+      }
+      return { tunai, nonTunai, hasTunai: tunai > 0, hasNonTunai: nonTunai > 0 };
+    }
+    if (methodStr === "Tunai") {
+      return { tunai: totalAmt, nonTunai: 0, hasTunai: true, hasNonTunai: false };
+    }
+    return { tunai: 0, nonTunai: totalAmt, hasTunai: false, hasNonTunai: true };
+  };
+
   const filteredTransactions = transactions.filter((t) => {
     const matchBranch = effectiveBranch === "all" ? true : t.branchId === effectiveBranch;
-    const matchPayment = trxPaymentFilter === "all" ? true : t.paymentMethod === trxPaymentFilter;
+    const matchPayment =
+      trxPaymentFilter === "all"
+        ? true
+        : trxPaymentFilter === "Split"
+        ? t.paymentMethod.startsWith("Split")
+        : t.paymentMethod === trxPaymentFilter ||
+          (t.paymentMethod.startsWith("Split") && t.paymentMethod.includes(trxPaymentFilter));
     const matchSearch =
       !trxSearchQuery ||
       t.invoiceNo.toLowerCase().includes(trxSearchQuery.toLowerCase()) ||
@@ -1965,8 +2033,71 @@ export default function AdminDashboardPage() {
     0
   );
 
-  const financeCommission = Math.round(financeIncome * 0.4);
-  const financeNetProfit = Math.round(financeIncome * 0.6);
+  const getTransactionCommissionBreakdown = (t: TransactionItem) => {
+    const cap = registeredCapsters.find(
+      (c) =>
+        t.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) ||
+        c.name.toLowerCase() === t.capsterName.toLowerCase()
+    );
+    if (cap && (cap.treatmentCommissions?.length || cap.serviceCommissionRate !== undefined)) {
+      let treatment = 0;
+      let product = 0;
+      let overtime = 0;
+      const treatRules = Array.isArray(cap.treatmentCommissions) ? cap.treatmentCommissions : [];
+      for (const item of t.items || []) {
+        const qty = Number(item.quantity) || 1;
+        const price = Number(item.price) || 0;
+        const isProduct = stockList.some((s) => s.name === item.name);
+        if (isProduct) {
+          const pRate = Number(cap.productCommissionRate) || 0;
+          product +=
+            cap.productCommissionType === "fixed"
+              ? pRate * qty
+              : Math.round((price * qty * pRate) / 100);
+        } else {
+          const itemLower = item.name.trim().toLowerCase();
+          const matchedTreat =
+            treatRules.find((r) => r.serviceName.trim().toLowerCase() === itemLower) ||
+            treatRules.find(
+              (r) =>
+                itemLower.includes(r.serviceName.trim().toLowerCase()) ||
+                r.serviceName.trim().toLowerCase().includes(itemLower)
+            );
+          if (matchedTreat) {
+            treatment +=
+              matchedTreat.type === "fixed"
+                ? (Number(matchedTreat.value) || 0) * qty
+                : Math.round((price * qty * (Number(matchedTreat.value) || 0)) / 100);
+          }
+        }
+      }
+      if (t.isOvertime) {
+        const sRate = Number(cap.serviceCommissionRate) || 0;
+        overtime +=
+          cap.serviceCommissionType === "fixed"
+            ? sRate
+            : Math.round((t.totalAmount * sRate) / 100);
+      }
+      return {
+        total: treatment + product + overtime,
+        treatment,
+        product,
+        overtime,
+      };
+    }
+    return {
+      total: Number(t.capsterCommission) || 0,
+      treatment: 0,
+      product: 0,
+      overtime: 0,
+    };
+  };
+
+  const financeCommission = financeFilteredTransactions.reduce(
+    (sum, t) => sum + getTransactionCommissionBreakdown(t).total,
+    0
+  );
+  const financeNetProfit = Math.max(0, financeIncome - financeCommission);
 
   const financePeriodLabel =
     financePeriodMode === "daily"
@@ -2001,18 +2132,24 @@ export default function AdminDashboardPage() {
   ).sort((a, b) => b - a);
 
   const handleExportFinanceCsv = () => {
-    const header = ["Invoice", "Tanggal", "Cabang", "Pelanggan", "Capster", "Layanan/Produk", "Metode", "Nominal", "Status"];
-    const rows = financeFilteredTransactions.map((t) => [
-      t.invoiceNo,
-      t.timestamp,
-      t.branchId === "cabang1" ? "Syeh Quro" : "Telukjambe",
-      t.customerName,
-      t.capsterName,
-      t.items.map((i) => `${i.name} (x${i.quantity})`).join("; "),
-      t.paymentMethod,
-      String(t.totalAmount),
-      t.status,
-    ]);
+    const header = ["Invoice", "Tanggal", "Cabang", "Pelanggan", "Capster", "Layanan/Produk", "Metode", "Nominal", "Komisi Capster", "Laba Bersih", "Status"];
+    const rows = financeFilteredTransactions.map((t) => {
+      const comm = getTransactionCommissionBreakdown(t).total;
+      const net = Math.max(0, t.totalAmount - comm);
+      return [
+        t.invoiceNo,
+        t.timestamp,
+        t.branchId === "cabang1" ? "Syeh Quro" : "Telukjambe",
+        t.customerName,
+        t.capsterName,
+        t.items.map((i) => `${i.name} (x${i.quantity})`).join("; "),
+        t.paymentMethod,
+        String(t.totalAmount),
+        String(comm),
+        String(net),
+        t.status,
+      ];
+    });
     const csvContent = [header, ...rows]
       .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(","))
       .join("\n");
@@ -2587,6 +2724,24 @@ export default function AdminDashboardPage() {
                           {filteredBookings.filter((b) => b.status === "Menunggu" || b.status === "Terkonfirmasi").length}
                         </span>
                       )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab("pos");
+                        setIsSidebarOpen(false);
+                      }}
+                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
+                        activeTab === "pos"
+                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                      }`}
+                    >
+                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                      </svg>
+                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>POS (KASIR STUDIO)</span>
                     </button>
 
                     <button
@@ -3682,13 +3837,13 @@ export default function AdminDashboardPage() {
                     Katalog Produk Styling &amp; Retail
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    {filteredStock.filter((s) => s.stock > 0).length === 0 ? (
+                    {stockList.filter((s) => s.branchId === activePosBranch && s.stock > 0).length === 0 ? (
                       <div className="sm:col-span-3 p-6 text-center bg-neutral-50 border border-dashed border-neutral-200 rounded-xl text-xs text-neutral-500">
-                        Belum ada produk dengan stok tersedia. Tambahkan barang di menu Stok Barang.
+                        Belum ada produk dengan stok tersedia di {activePosBranch === "cabang1" ? "Studio 1 — Syeh Quro" : "Studio 2 — Telukjambe"}. Tambahkan barang di menu Stok Barang.
                       </div>
                     ) : (
-                      filteredStock
-                        .filter((s) => s.stock > 0)
+                      stockList
+                        .filter((s) => s.branchId === activePosBranch && s.stock > 0)
                         .map((prod) => (
                           <button
                             key={prod.id}
@@ -3735,6 +3890,29 @@ export default function AdminDashboardPage() {
 
                 {/* Form Inputs Customer & Capster */}
                 <div className="space-y-3 mt-4 text-xs">
+                  {user.role === "super_admin" && (
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                        Cabang Studio POS:
+                      </label>
+                      <select
+                        value={activePosBranch}
+                        onChange={(e) => {
+                          const nextBranch = e.target.value === "cabang2" ? "cabang2" : "cabang1";
+                          setPosBranch(nextBranch);
+                          if (selectedBranch !== "all") {
+                            setSelectedBranch(nextBranch);
+                          }
+                          setSelectedCapsterPos("");
+                          setCart((prev) => prev.filter((item) => item.type !== "product"));
+                        }}
+                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs font-bold focus:outline-none focus:border-neutral-900 bg-neutral-50"
+                      >
+                        <option value="cabang1">Studio 1 — Syeh Quro</option>
+                        <option value="cabang2">Studio 2 — Telukjambe</option>
+                      </select>
+                    </div>
+                  )}
                   <div>
                     <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
                       Nama Pelanggan:
@@ -3814,14 +3992,23 @@ export default function AdminDashboardPage() {
                             )}
                           </div>
                         ) : (
-                          <div className="mt-1.5 px-2.5 py-1.5 bg-emerald-50 border border-emerald-300 rounded-xl text-[11px] font-bold text-emerald-800 flex items-center justify-between">
-                            <span>Member: {matchedLoyaltyCustomer.name}</span>
-                            <span>{matchedLoyaltyCustomer.stampsCount} / {loyaltyTarget} Cap (kurang {loyaltyTarget - matchedLoyaltyCustomer.stampsCount}x)</span>
+                          <div className="mt-1.5 space-y-1">
+                            <div className="px-2.5 py-1.5 bg-emerald-50 border border-emerald-300 rounded-xl text-[11px] font-bold text-emerald-800 flex items-center justify-between">
+                              <span>Member: {matchedLoyaltyCustomer.name}</span>
+                              <span>{matchedLoyaltyCustomer.stampsCount} / {loyaltyTarget} Cap (kurang {loyaltyTarget - matchedLoyaltyCustomer.stampsCount}x)</span>
+                            </div>
+                            {cart.length > 0 && !hasRegularHaircutInCart && (
+                              <p className="text-[10px] text-neutral-500 px-1">
+                                Cap loyalty hanya bertambah jika ada order paket Haircut biasa.
+                              </p>
+                            )}
                           </div>
                         )
                       ) : (
                         <div className="mt-1.5 px-2.5 py-1.5 bg-neutral-100 border border-neutral-300 rounded-xl text-[11px] text-neutral-600">
-                          Nomor baru — otomatis tercatat di Manajemen Customer &amp; dapat 1 cap saat bayar.
+                          {hasRegularHaircutInCart
+                            ? "Nomor baru — otomatis tercatat di Manajemen Customer & dapat +1 cap saat bayar."
+                            : "Nomor baru — otomatis tercatat di Manajemen Customer (cap hanya untuk paket Haircut biasa)."}
                         </div>
                       )
                     )}
@@ -3837,11 +4024,13 @@ export default function AdminDashboardPage() {
                       className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
                     >
                       <option value="">-- Pilih Capster --</option>
-                      {registeredCapsters.map((c) => (
-                        <option key={c.id} value={c.name}>
-                          {c.name} ({c.role})
-                        </option>
-                      ))}
+                      {registeredCapsters
+                        .filter((c) => c.branchId === activePosBranch)
+                        .map((c) => (
+                          <option key={c.id} value={c.name}>
+                            {c.name} ({c.role})
+                          </option>
+                        ))}
                     </select>
                   </div>
                 </div>
@@ -4000,13 +4189,18 @@ export default function AdminDashboardPage() {
                   <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1.5">
                     Metode Pembayaran:
                   </label>
-                  <div className="grid grid-cols-3 gap-2 mb-4">
-                    {(["QRIS", "Tunai", "Transfer"] as const).map((m) => (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
+                    {(["QRIS", "Tunai", "Transfer", "Split"] as const).map((m) => (
                       <button
                         key={m}
                         type="button"
-                        onClick={() => setPaymentMethod(m)}
-                        className={`py-1.5 text-xs font-bold rounded-xl border transition-all ${
+                        onClick={() => {
+                          setPaymentMethod(m);
+                          if (m === "Split" && splitAmount1 <= 0 && finalTotalCart > 0) {
+                            setSplitAmount1(Math.floor(finalTotalCart / 2));
+                          }
+                        }}
+                        className={`py-1.5 text-xs font-bold rounded-xl border transition-all cursor-pointer ${
                           paymentMethod === m
                             ? "bg-neutral-900 text-white border-neutral-900"
                             : "bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-neutral-100"
@@ -4016,6 +4210,76 @@ export default function AdminDashboardPage() {
                       </button>
                     ))}
                   </div>
+
+                  {paymentMethod === "Split" && finalTotalCart > 0 && (
+                    <div className="mb-4 p-3 bg-amber-50/70 border-2 border-neutral-950 rounded-xl space-y-2.5 text-xs">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-700 block">
+                        Rincian Split Payment (Total: Rp {finalTotalCart.toLocaleString("id-ID")})
+                      </span>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-bold text-neutral-500 mb-1">Metode 1</label>
+                          <select
+                            value={splitMethod1}
+                            onChange={(e) => {
+                              const nextM = e.target.value as "QRIS" | "Tunai" | "Transfer";
+                              setSplitMethod1(nextM);
+                              if (nextM === splitMethod2) {
+                                const fallback = (["QRIS", "Tunai", "Transfer"] as const).find((x) => x !== nextM) || "Tunai";
+                                setSplitMethod2(fallback);
+                              }
+                            }}
+                            className="w-full px-2.5 py-1.5 border-2 border-neutral-950 rounded-xl bg-white font-bold text-xs"
+                          >
+                            <option value="QRIS">QRIS</option>
+                            <option value="Tunai">Tunai</option>
+                            <option value="Transfer">Transfer</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-neutral-500 mb-1">Nominal 1 (Rp)</label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={formatRibuan(splitAmount1)}
+                            onChange={(e) => {
+                              const val = Math.min(finalTotalCart, parseRibuan(e.target.value));
+                              setSplitAmount1(val);
+                            }}
+                            placeholder="150.000"
+                            className="w-full px-2.5 py-1.5 border-2 border-neutral-950 rounded-xl bg-white font-bold text-xs text-right"
+                          />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-bold text-neutral-500 mb-1">Metode 2 (Sisa)</label>
+                          <select
+                            value={splitMethod2}
+                            onChange={(e) => {
+                              const nextM = e.target.value as "QRIS" | "Tunai" | "Transfer";
+                              setSplitMethod2(nextM);
+                              if (nextM === splitMethod1) {
+                                const fallback = (["QRIS", "Tunai", "Transfer"] as const).find((x) => x !== nextM) || "QRIS";
+                                setSplitMethod1(fallback);
+                              }
+                            }}
+                            className="w-full px-2.5 py-1.5 border-2 border-neutral-950 rounded-xl bg-white font-bold text-xs"
+                          >
+                            <option value="QRIS">QRIS</option>
+                            <option value="Tunai">Tunai</option>
+                            <option value="Transfer">Transfer</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-neutral-500 mb-1">Nominal 2 (Rp)</label>
+                          <div className="w-full px-2.5 py-1.5 border-2 border-neutral-300 rounded-xl bg-neutral-100 font-bold text-xs text-right text-neutral-800">
+                            Rp {Math.max(0, finalTotalCart - splitAmount1).toLocaleString("id-ID")}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   <button
                     type="button"
@@ -4131,12 +4395,11 @@ export default function AdminDashboardPage() {
                     TRANSAKSI NON-TUNAI (QRIS &amp; TF)
                   </span>
                   <div className="text-2xl font-bold text-blue-600 mt-2 font-serif">
-                    {filteredTransactions.filter((t) => t.paymentMethod !== "Tunai").length} TRX
+                    {filteredTransactions.filter((t) => getPaymentSplitSummary(t.paymentMethod, t.totalAmount).hasNonTunai).length} TRX
                   </div>
                   <span className="text-xs text-neutral-500 mt-1 block">
                     Rp {filteredTransactions
-                      .filter((t) => t.paymentMethod !== "Tunai")
-                      .reduce((s, t) => s + t.totalAmount, 0)
+                      .reduce((s, t) => s + getPaymentSplitSummary(t.paymentMethod, t.totalAmount).nonTunai, 0)
                       .toLocaleString("id-ID")}
                   </span>
                 </div>
@@ -4146,12 +4409,11 @@ export default function AdminDashboardPage() {
                     TRANSAKSI TUNAI (CASH)
                   </span>
                   <div className="text-2xl font-bold text-neutral-900 mt-2 font-serif">
-                    {filteredTransactions.filter((t) => t.paymentMethod === "Tunai").length} TRX
+                    {filteredTransactions.filter((t) => getPaymentSplitSummary(t.paymentMethod, t.totalAmount).hasTunai).length} TRX
                   </div>
                   <span className="text-xs text-neutral-500 mt-1 block">
                     Rp {filteredTransactions
-                      .filter((t) => t.paymentMethod === "Tunai")
-                      .reduce((s, t) => s + t.totalAmount, 0)
+                      .reduce((s, t) => s + getPaymentSplitSummary(t.paymentMethod, t.totalAmount).tunai, 0)
                       .toLocaleString("id-ID")}
                   </span>
                 </div>
@@ -4187,7 +4449,7 @@ export default function AdminDashboardPage() {
                     <span className="text-[10px] uppercase font-bold text-neutral-400 mr-1 flex-shrink-0">
                       Metode:
                     </span>
-                    {(["all", "QRIS", "Tunai", "Transfer"] as const).map((m) => (
+                    {(["all", "QRIS", "Tunai", "Transfer", "Split"] as const).map((m) => (
                       <button
                         key={m}
                         type="button"
@@ -4328,6 +4590,8 @@ export default function AdminDashboardPage() {
                                     ? "bg-blue-50 text-blue-700 border border-blue-200"
                                     : trx.paymentMethod === "Tunai"
                                     ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                    : trx.paymentMethod.startsWith("Split")
+                                    ? "bg-amber-50 text-amber-800 border border-amber-200"
                                     : "bg-purple-50 text-purple-700 border border-purple-200"
                                 }`}
                               >
@@ -4478,7 +4742,7 @@ export default function AdminDashboardPage() {
                   <div className="text-2xl font-bold text-neutral-900 mt-2 font-serif">
                     Rp {financeCommission.toLocaleString("id-ID")}
                   </div>
-                  <span className="text-xs text-neutral-500 mt-1 block">Skema komisi 40% bagi hasil</span>
+                  <span className="text-xs text-neutral-500 mt-1 block">Berdasarkan skema komisi masing-masing capster</span>
                 </div>
 
                 <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
@@ -4488,7 +4752,7 @@ export default function AdminDashboardPage() {
                   <div className="text-2xl font-bold text-emerald-600 mt-2 font-serif">
                     Rp {financeNetProfit.toLocaleString("id-ID")}
                   </div>
-                  <span className="text-xs text-neutral-500 mt-1 block">60% setelah bagi hasil capster</span>
+                  <span className="text-xs text-neutral-500 mt-1 block">Pendapatan kotor dikurangi komisi capster</span>
                 </div>
               </div>
 
@@ -4532,7 +4796,9 @@ export default function AdminDashboardPage() {
                         <th className="p-3.5">Capster</th>
                         <th className="p-3.5">Layanan/Produk</th>
                         <th className="p-3.5">Metode</th>
-                        <th className="p-3.5">Nominal</th>
+                        <th className="p-3.5 text-right">Nominal</th>
+                        <th className="p-3.5 text-right">Komisi Capster</th>
+                        <th className="p-3.5 text-right">Laba Bersih</th>
                         <th className="p-3.5">Status</th>
                         <th className="p-3.5 text-right">Struk</th>
                       </tr>
@@ -4540,51 +4806,100 @@ export default function AdminDashboardPage() {
                     <tbody className="divide-y-2 divide-neutral-200 text-neutral-700">
                       {financeFilteredTransactions.length === 0 ? (
                         <tr>
-                          <td colSpan={10} className="p-8 text-center text-xs font-semibold text-neutral-500">
+                          <td colSpan={12} className="p-8 text-center text-xs font-semibold text-neutral-500">
                             Belum ada transaksi pada periode {financePeriodLabel}.
                           </td>
                         </tr>
                       ) : (
-                        financeFilteredTransactions.map((t) => (
-                          <tr key={t.id}>
-                            <td className="p-3.5 font-mono font-bold text-neutral-900">{t.invoiceNo}</td>
-                            <td className="p-3.5 text-[11px] text-neutral-600 whitespace-nowrap">{t.timestamp}</td>
-                            <td className="p-3.5 font-medium">{t.branchId === "cabang1" ? "Syeh Quro" : "Telukjambe"}</td>
-                            <td className="p-3.5 font-medium text-neutral-900">{t.customerName}</td>
-                            <td className="p-3.5">{t.capsterName}</td>
-                            <td className="p-3.5">{t.items.map((i) => i.name).join(", ")}</td>
-                            <td className="p-3.5">
-                              <span
-                                className={`px-2 py-0.5 rounded-xl text-[10px] font-bold ${
-                                  t.paymentMethod === "QRIS"
-                                    ? "bg-blue-50 text-blue-700"
-                                    : t.paymentMethod === "Tunai"
-                                    ? "bg-emerald-50 text-emerald-700"
-                                    : "bg-purple-50 text-purple-700"
-                                }`}
-                              >
-                                {t.paymentMethod}
-                              </span>
-                            </td>
-                            <td className="p-3.5 font-bold text-neutral-900 font-serif">
-                              Rp {t.totalAmount.toLocaleString("id-ID")}
-                            </td>
-                            <td className="p-3.5">
-                              <span className="text-emerald-600 font-bold">Lunas</span>
-                            </td>
-                            <td className="p-3.5 text-right">
-                              <button
-                                type="button"
-                                onClick={() => setSelectedReceipt(t)}
-                                className="text-[11px] text-neutral-900 hover:underline font-bold cursor-pointer"
-                              >
-                                Lihat
-                              </button>
-                            </td>
-                          </tr>
-                        ))
+                        financeFilteredTransactions.map((t) => {
+                          const comm = getTransactionCommissionBreakdown(t);
+                          const net = Math.max(0, t.totalAmount - comm.total);
+                          const parts: string[] = [];
+                          if (comm.treatment > 0) parts.push(`Treatment Rp ${comm.treatment.toLocaleString("id-ID")}`);
+                          if (comm.product > 0) parts.push(`Produk Rp ${comm.product.toLocaleString("id-ID")}`);
+                          if (comm.overtime > 0) parts.push(`Lembur Rp ${comm.overtime.toLocaleString("id-ID")}`);
+                          return (
+                            <tr key={t.id}>
+                              <td className="p-3.5 font-mono font-bold text-neutral-900 whitespace-nowrap">{t.invoiceNo}</td>
+                              <td className="p-3.5 text-[11px] text-neutral-600 whitespace-nowrap">{t.timestamp}</td>
+                              <td className="p-3.5 font-medium whitespace-nowrap">{t.branchId === "cabang1" ? "Syeh Quro" : "Telukjambe"}</td>
+                              <td className="p-3.5 font-medium text-neutral-900">{t.customerName}</td>
+                              <td className="p-3.5 whitespace-nowrap">
+                                <span className="font-semibold text-neutral-900 block">{t.capsterName}</span>
+                                {t.isOvertime && (
+                                  <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold">
+                                    Luar Jam
+                                  </span>
+                                )}
+                              </td>
+                              <td className="p-3.5">{t.items.map((i) => `${i.name}${i.quantity > 1 ? ` (x${i.quantity})` : ""}`).join(", ")}</td>
+                              <td className="p-3.5">
+                                <span
+                                  className={`px-2 py-0.5 rounded-xl text-[10px] font-bold ${
+                                    t.paymentMethod === "QRIS"
+                                      ? "bg-blue-50 text-blue-700"
+                                      : t.paymentMethod === "Tunai"
+                                      ? "bg-emerald-50 text-emerald-700"
+                                      : t.paymentMethod.startsWith("Split")
+                                      ? "bg-amber-50 text-amber-800"
+                                      : "bg-purple-50 text-purple-700"
+                                  }`}
+                                >
+                                  {t.paymentMethod}
+                                </span>
+                              </td>
+                              <td className="p-3.5 text-right font-bold text-neutral-900 font-serif whitespace-nowrap">
+                                Rp {t.totalAmount.toLocaleString("id-ID")}
+                              </td>
+                              <td className="p-3.5 text-right whitespace-nowrap">
+                                <span className="font-bold text-amber-700 block">
+                                  Rp {comm.total.toLocaleString("id-ID")}
+                                </span>
+                                {parts.length > 0 && (
+                                  <span className="text-[10px] text-neutral-500 block">
+                                    {parts.join(" • ")}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="p-3.5 text-right font-bold text-emerald-700 font-serif whitespace-nowrap">
+                                Rp {net.toLocaleString("id-ID")}
+                              </td>
+                              <td className="p-3.5">
+                                <span className="text-emerald-600 font-bold">Lunas</span>
+                              </td>
+                              <td className="p-3.5 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedReceipt(t)}
+                                  className="text-[11px] text-neutral-900 hover:underline font-bold cursor-pointer"
+                                >
+                                  Lihat
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
                       )}
                     </tbody>
+                    {financeFilteredTransactions.length > 0 && (
+                      <tfoot className="bg-neutral-100 border-t-2 border-neutral-950 font-bold text-xs">
+                        <tr>
+                          <td colSpan={7} className="p-3.5 text-right uppercase tracking-wider text-neutral-700">
+                            Total Periode ({financeFilteredTransactions.length} Transaksi)
+                          </td>
+                          <td className="p-3.5 text-right text-neutral-950 font-serif whitespace-nowrap">
+                            Rp {financeIncome.toLocaleString("id-ID")}
+                          </td>
+                          <td className="p-3.5 text-right text-amber-700 whitespace-nowrap">
+                            Rp {financeCommission.toLocaleString("id-ID")}
+                          </td>
+                          <td className="p-3.5 text-right text-emerald-700 font-serif whitespace-nowrap">
+                            Rp {financeNetProfit.toLocaleString("id-ID")}
+                          </td>
+                          <td colSpan={2}></td>
+                        </tr>
+                      </tfoot>
+                    )}
                   </table>
                 </div>
               </div>
@@ -5334,11 +5649,14 @@ export default function AdminDashboardPage() {
                       .filter((t) => t.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && t.status === "Lunas")
                       .reduce((sum, t) => {
                         const trxTreatSum = (t.items || []).reduce((itemAcc, item) => {
-                          const rule = treatmentRules.find(
-                            (r) =>
-                              item.name.toLowerCase().includes(r.serviceName.toLowerCase()) ||
-                              r.serviceName.toLowerCase().includes(item.name.toLowerCase())
-                          );
+                          const itemLower = item.name.trim().toLowerCase();
+                          const rule =
+                            treatmentRules.find((r) => r.serviceName.trim().toLowerCase() === itemLower) ||
+                            treatmentRules.find(
+                              (r) =>
+                                itemLower.includes(r.serviceName.trim().toLowerCase()) ||
+                                r.serviceName.trim().toLowerCase().includes(itemLower)
+                            );
                           if (!rule) return itemAcc;
                           if (rule.type === "fixed") {
                             return itemAcc + (Number(rule.value) || 0) * (Number(item.quantity) || 1);
@@ -5363,7 +5681,11 @@ export default function AdminDashboardPage() {
                               <p className="text-[11px] text-neutral-500">{c.role} • {c.branchName}</p>
                             </div>
                             <span className="px-2 py-0.5 rounded-xl text-[10px] font-bold bg-neutral-100 text-neutral-700">
-                              Nov 2026
+                              {new Date().toLocaleDateString("id-ID", {
+                                timeZone: "Asia/Jakarta",
+                                month: "short",
+                                year: "numeric",
+                              })}
                             </span>
                           </div>
 
@@ -5802,7 +6124,7 @@ export default function AdminDashboardPage() {
                     Manajemen Customer &amp; Kartu Loyalty Otomatis
                   </h3>
                   <p className="text-xs text-neutral-500 mt-0.5">
-                    Setiap transaksi POS dengan nomor telepon otomatis menambah 1 cap kunjungan customer.
+                    Transaksi POS paket Haircut biasa dengan nomor telepon otomatis menambah 1 cap loyalty customer.
                   </p>
                 </div>
                 <input
@@ -6627,7 +6949,14 @@ export default function AdminDashboardPage() {
                                     Rp {(c.baseMonthlyPay || 1300000).toLocaleString("id-ID")} / bulan
                                   </span>
                                   <span className="text-[10px] text-neutral-500 block">
-                                    Lembur Jasa {c.serviceCommissionRate || 40}% • Produk {c.productCommissionRate || 10}%
+                                    Lembur Jasa{" "}
+                                    {c.serviceCommissionType === "fixed"
+                                      ? `Rp ${(c.serviceCommissionRate || 0).toLocaleString("id-ID")}`
+                                      : `${c.serviceCommissionRate ?? 40}%`}{" "}
+                                    • Produk{" "}
+                                    {c.productCommissionType === "fixed"
+                                      ? `Rp ${(c.productCommissionRate || 0).toLocaleString("id-ID")}`
+                                      : `${c.productCommissionRate ?? 10}%`}
                                   </span>
                                 </td>
                                 <td className="p-3.5 whitespace-nowrap">
@@ -7618,15 +7947,16 @@ export default function AdminDashboardPage() {
           className="fixed inset-0 bg-neutral-950/70 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto"
         >
           <div
+            id="payroll-slip-printable"
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-lg w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 relative animate-in fade-in zoom-in-95 my-8"
+            className="bg-white rounded-xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-lg w-full p-6 text-neutral-900 font-sans relative animate-in fade-in zoom-in-95 my-8"
           >
             {/* Close Button */}
             <button
               onClick={() => setSelectedPayrollSlip(null)}
-              className="absolute top-4 right-4 text-neutral-400 hover:text-neutral-900 text-lg font-bold w-8 h-8 rounded-full flex items-center justify-center hover:bg-neutral-100 transition-colors cursor-pointer"
+              className="no-print absolute top-4 right-4 text-neutral-400 hover:text-neutral-900 text-lg font-bold w-8 h-8 rounded-full flex items-center justify-center hover:bg-neutral-100 transition-colors cursor-pointer"
             >
-              
+              ×
             </button>
 
             {/* Slip Header */}
@@ -7641,7 +7971,13 @@ export default function AdminDashboardPage() {
                 SLIP PEMBAYARAN GAJI &amp; KOMISI CAPSTER
               </h3>
               <p className="text-[11px] text-neutral-500">
-                Periode Bulan: November 2026 • Dokumen Resmi Studio
+                Periode Bulan:{" "}
+                {new Date().toLocaleDateString("id-ID", {
+                  timeZone: "Asia/Jakarta",
+                  month: "long",
+                  year: "numeric",
+                })}{" "}
+                • Dokumen Resmi Studio
               </p>
             </div>
 
@@ -7671,7 +8007,7 @@ export default function AdminDashboardPage() {
                 PENGHASILAN BULAN BERJALAN:
               </span>
               <div className="flex justify-between">
-                <span className="text-neutral-700">Gaji Pokok Kehadiran ({selectedPayrollSlip.attendanceDays} hari x Rp 50.000):</span>
+                <span className="text-neutral-700">Gaji Pokok Bulanan (Hadir {selectedPayrollSlip.attendanceDays} hari):</span>
                 <span className="font-semibold text-neutral-900">
                   Rp {selectedPayrollSlip.basePayTotal.toLocaleString("id-ID")}
                 </span>
@@ -7683,7 +8019,7 @@ export default function AdminDashboardPage() {
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-neutral-700">Komisi Treatment (Per Kepala &amp; Persentase):</span>
+                <span className="text-neutral-700">Komisi Treatment (Per Kepala / %):</span>
                 <span className="font-semibold text-emerald-700">
                   +Rp {(selectedPayrollSlip.treatmentCommission || 0).toLocaleString("id-ID")}
                 </span>
@@ -7729,7 +8065,7 @@ export default function AdminDashboardPage() {
             </div>
 
             {/* Action Buttons */}
-            <div className="mt-4 grid grid-cols-2 gap-2">
+            <div className="no-print mt-4 grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => window.print()}
@@ -7983,10 +8319,14 @@ export default function AdminDashboardPage() {
                       })
                       .map((c) => {
                         const basePay = c.baseMonthlyPay || 0;
-                        const overtimeOmset = transactions
-                          .filter((t) => t.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && t.status === "Lunas" && t.isOvertime)
-                          .reduce((sum, t) => sum + t.totalAmount, 0);
-                        const overtimeComm = Math.round(overtimeOmset * ((c.serviceCommissionRate || 40) / 100));
+                        const overtimeTrx = transactions.filter(
+                          (t) => t.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && t.status === "Lunas" && t.isOvertime
+                        );
+                        const overtimeOmset = overtimeTrx.reduce((sum, t) => sum + t.totalAmount, 0);
+                        const overtimeComm =
+                          c.serviceCommissionType === "fixed"
+                            ? overtimeTrx.length * (c.serviceCommissionRate || 0)
+                            : Math.round(overtimeOmset * ((c.serviceCommissionRate || 40) / 100));
                         const approvedKasbon = kasbonList
                           .filter((k) => k.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && k.status === "Disetujui")
                           .reduce((sum, k) => sum + k.nominal, 0);

@@ -27,6 +27,7 @@ export async function POST(req: Request) {
     promoCode?: unknown;
     redeemLoyaltyFree?: unknown;
     paymentMethod?: unknown;
+    splitPayments?: unknown;
   }>(req, 32768);
   if (!parsed.ok) return parsed.response;
 
@@ -49,12 +50,45 @@ export async function POST(req: Request) {
     branchId === "cabang1" ? "Studio 1 — Syeh Quro" : "Studio 2 — Telukjambe";
 
   const customerName = String(body.customerName || "Pelanggan Studio").trim().slice(0, 120) || "Pelanggan Studio";
-  const customerPhone = String(body.customerPhone || "").trim().slice(0, 30);
+  const rawPhone = String(body.customerPhone || "").trim().slice(0, 30);
+  const digitsPhone = rawPhone.replace(/\D/g, "");
+  const customerPhone = digitsPhone.length >= 6 ? digitsPhone : rawPhone;
   const redeemLoyaltyFree = Boolean(body.redeemLoyaltyFree);
   const capsterName = String(body.capsterName || "").trim().slice(0, 120);
   const promoCode = body.promoCode ? String(body.promoCode).trim().toUpperCase().slice(0, 40) : null;
   const rawPayment = String(body.paymentMethod || "QRIS").trim();
-  const paymentMethod = ALLOWED_PAYMENT_METHODS.has(rawPayment) ? rawPayment : "QRIS";
+  const isSplitPayment = rawPayment === "Split";
+  let paymentMethod = ALLOWED_PAYMENT_METHODS.has(rawPayment) ? rawPayment : "QRIS";
+  const parsedSplits: { method: string; amount: number }[] = [];
+  if (isSplitPayment) {
+    if (!Array.isArray(body.splitPayments) || body.splitPayments.length !== 2) {
+      return NextResponse.json(
+        { ok: false, error: "Split payment harus terdiri dari 2 metode pembayaran." },
+        { status: 400 }
+      );
+    }
+    for (const s of body.splitPayments) {
+      if (!s || typeof s !== "object") {
+        return NextResponse.json({ ok: false, error: "Format split payment tidak valid." }, { status: 400 });
+      }
+      const sObj = s as { method?: unknown; amount?: unknown };
+      const m = String(sObj.method || "").trim();
+      const amt = Math.round(Number(sObj.amount) || 0);
+      if (!ALLOWED_PAYMENT_METHODS.has(m) || amt <= 0) {
+        return NextResponse.json(
+          { ok: false, error: "Metode dan nominal split payment harus valid dan lebih dari Rp 0." },
+          { status: 400 }
+        );
+      }
+      parsedSplits.push({ method: m, amount: amt });
+    }
+    if (parsedSplits[0].method === parsedSplits[1].method) {
+      return NextResponse.json(
+        { ok: false, error: "Pilih 2 metode pembayaran yang berbeda untuk split payment." },
+        { status: 400 }
+      );
+    }
+  }
 
   if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > 50) {
     return NextResponse.json(
@@ -277,6 +311,25 @@ export async function POST(req: Request) {
     const totalAmount = Math.max(0, subtotal - totalDiscount);
     const status = "Lunas";
 
+    if (isSplitPayment) {
+      if (totalAmount === 0) {
+        paymentMethod = "QRIS";
+      } else {
+        const splitSum = parsedSplits.reduce((sum, s) => sum + s.amount, 0);
+        if (splitSum !== totalAmount) {
+          await client.query("ROLLBACK");
+          return NextResponse.json(
+            {
+              ok: false,
+              error: `Total split payment (Rp ${splitSum.toLocaleString("id-ID")}) harus sama dengan total tagihan (Rp ${totalAmount.toLocaleString("id-ID")}).`,
+            },
+            { status: 400 }
+          );
+        }
+        paymentMethod = `Split (${parsedSplits[0].method} Rp ${parsedSplits[0].amount.toLocaleString("id-ID")} + ${parsedSplits[1].method} Rp ${parsedSplits[1].amount.toLocaleString("id-ID")})`;
+      }
+    }
+
     // 6. Execute writes atomically inside the locked transaction
     await client.query(
       `INSERT INTO transactions (
@@ -328,19 +381,25 @@ export async function POST(req: Request) {
     }
 
     if (customerPhone && customerPhone !== "-") {
+      const hasRegularHaircut = verifiedItems.some(
+        (i) => i.type === "service" && i.name.trim().toLowerCase() === "haircut"
+      );
+      const stampIncrement = !verifiedRedeemLoyalty && hasRegularHaircut ? 1 : 0;
+
       if (lockedCustomerExists) {
         await client.query(
           `UPDATE customers
            SET name = $1,
                branch_id = $2,
-               stamps_count = CASE WHEN $3::boolean THEN 0 ELSE stamps_count + 1 END,
-               total_spent = total_spent + $4,
+               stamps_count = CASE WHEN $3::boolean THEN 0 ELSE stamps_count + $4::int END,
+               total_spent = total_spent + $5,
                last_visit_at = NOW()
-           WHERE phone = $5`,
+           WHERE phone = $6`,
           [
             customerName,
             branchId,
             verifiedRedeemLoyalty,
+            stampIncrement,
             totalAmount,
             customerPhone,
           ]
@@ -350,7 +409,7 @@ export async function POST(req: Request) {
         await client.query(
           `INSERT INTO customers (id, name, phone, branch_id, stamps_count, total_spent, last_visit_at)
            VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
-          [custId, customerName, customerPhone, branchId, verifiedRedeemLoyalty ? 0 : 1, totalAmount]
+          [custId, customerName, customerPhone, branchId, stampIncrement, totalAmount]
         );
       }
     }
@@ -363,6 +422,7 @@ export async function POST(req: Request) {
       invoiceNo,
       totalAmount,
       discountAmount: totalDiscount,
+      paymentMethod,
       promoCode: appliedPromoCode,
       items: verifiedItems,
     });

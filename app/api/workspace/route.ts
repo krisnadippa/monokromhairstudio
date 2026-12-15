@@ -56,7 +56,9 @@ export async function GET() {
           : Promise.resolve([])
       ),
       safeQuery("promo_codes", () =>
-        isSuperAdmin
+        isCapster
+          ? Promise.resolve([])
+          : isSuperAdmin
           ? sql`SELECT * FROM promo_codes ORDER BY created_at DESC`
           : sql`SELECT * FROM promo_codes WHERE is_active = TRUE ORDER BY created_at DESC`
       ),
@@ -90,7 +92,9 @@ export async function GET() {
           : sql`SELECT id, name, branch_id, branch_name, role, base_monthly_pay, service_commission_rate, service_commission_type, product_commission_rate, product_commission_type, treatment_commissions, photo_url FROM capsters WHERE id = ${session.capsterId || session.id} ORDER BY id ASC`
       ),
       safeQuery("capster_comm_rules", () =>
-        sql`SELECT name, service_commission_rate, service_commission_type, product_commission_rate, product_commission_type, treatment_commissions FROM capsters`
+        isCapster
+          ? Promise.resolve([])
+          : sql`SELECT name, service_commission_rate, service_commission_type, product_commission_rate, product_commission_type, treatment_commissions FROM capsters`
       ),
       safeQuery("customers", () =>
         isCapster

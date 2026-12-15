@@ -47,7 +47,9 @@ export default function LoginPage() {
         type: "success",
         text: "Login Success",
       });
-      setTimeout(() => router.push("/admin"), 400);
+      setTimeout(() => {
+        window.location.assign("/admin");
+      }, 250);
     } catch {
       setIsLoading(false);
       setStatusMessage({

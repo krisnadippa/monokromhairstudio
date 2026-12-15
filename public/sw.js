@@ -1,15 +1,18 @@
-// Minimal safe Service Worker for PWA installability.
-// Private API routes and admin pages always bypass cache (network-only).
+// Minimal safe Service Worker for PWA installability (v2).
+// No fetch interception so browser handles navigations, redirects, cookies, and API requests natively.
 
 self.addEventListener("install", () => {
   self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
-});
-
-self.addEventListener("fetch", (event) => {
-  // Always use network to ensure real-time POS/booking/auth state and zero private data caching
-  event.respondWith(fetch(event.request));
+  event.waitUntil(
+    (async () => {
+      if (typeof caches !== "undefined") {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      await self.clients.claim();
+    })()
+  );
 });

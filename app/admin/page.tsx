@@ -201,16 +201,22 @@ export default function AdminDashboardPage() {
   };
 
   const [isAuthChecked, setIsAuthChecked] = useState(false);
+  const [authNetworkError, setAuthNetworkError] = useState(false);
 
   // Verify HttpOnly session cookie via /api/auth/me
   useEffect(() => {
     let active = true;
     const verifyServerSession = async () => {
       try {
+        setAuthNetworkError(false);
         const res = await fetch("/api/auth/me", { cache: "no-store" });
-        if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
           localStorage.removeItem("monokrom_admin_user");
           router.replace("/login");
+          return;
+        }
+        if (!res.ok) {
+          if (active) setAuthNetworkError(true);
           return;
         }
         const data = await res.json();
@@ -234,7 +240,7 @@ export default function AdminDashboardPage() {
         }
         setIsAuthChecked(true);
       } catch {
-        router.replace("/login");
+        if (active) setAuthNetworkError(true);
       }
     };
     verifyServerSession();
@@ -2166,8 +2172,19 @@ export default function AdminDashboardPage() {
   if (!isAuthChecked) {
     return (
       <div className="min-h-screen bg-[#f4f4f0] flex items-center justify-center p-6">
-        <div className="bg-white border-2 border-neutral-950 p-6 shadow-[4px_4px_0px_#0a0a0a] text-xs font-bold uppercase tracking-widest text-neutral-950">
-          Memeriksa Sesi Login...
+        <div className="bg-white rounded-xl border-2 border-neutral-950 p-6 shadow-[4px_4px_0px_#0a0a0a] text-center space-y-3 max-w-xs w-full">
+          <div className="text-xs font-bold uppercase tracking-widest text-neutral-950">
+            {authNetworkError ? "Koneksi Timeout / Gagal Memuat" : "Memeriksa Sesi Login..."}
+          </div>
+          {authNetworkError && (
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-4 py-2 bg-neutral-950 text-white rounded-xl text-xs font-bold cursor-pointer"
+            >
+              Muat Ulang
+            </button>
+          )}
         </div>
       </div>
     );

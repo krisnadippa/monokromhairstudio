@@ -436,15 +436,15 @@ export default function AdminDashboardPage() {
     }
   }
 
-  const cleanPosPhone = customerPhone.replace(/\D/g, "");
+  const cleanPosPhone = (customerPhone || "").replace(/\D/g, "");
   const matchedLoyaltyCustomer =
     cleanPosPhone.length >= 6
-      ? customerList.find((c) => c.phone.replace(/\D/g, "") === cleanPosPhone) || null
+      ? customerList.find((c) => (c.phone || "").replace(/\D/g, "") === cleanPosPhone) || null
       : null;
   const loyaltyTarget = Math.max(1, studioSettings.loyaltyTargetCuts || 6);
   const loyaltyEligible = Boolean(matchedLoyaltyCustomer && matchedLoyaltyCustomer.stampsCount >= loyaltyTarget);
   const hasRegularHaircutInCart = cart.some(
-    (i) => i.type === "service" && i.name.trim().toLowerCase() === "haircut"
+    (i) => i.type === "service" && (i.name || "").trim().toLowerCase() === "haircut"
   );
   const firstServiceInCart = cart.find((i) => i.type === "service") || cart[0];
   const loyaltyDiscountAmount =
@@ -1910,10 +1910,11 @@ export default function AdminDashboardPage() {
   });
 
   const getPaymentSplitSummary = (methodStr: string, totalAmt: number) => {
-    if (methodStr.startsWith("Split")) {
+    const safeMethod = String(methodStr || "");
+    if (safeMethod.startsWith("Split")) {
       let tunai = 0;
       let nonTunai = 0;
-      const matches = methodStr.matchAll(/(QRIS|Tunai|Transfer)\s+Rp\s+([\d.]+)/gi);
+      const matches = safeMethod.matchAll(/(QRIS|Tunai|Transfer)\s+Rp\s+([\d.]+)/gi);
       for (const m of matches) {
         const method = m[1].toLowerCase();
         const amt = Number(m[2].replace(/\./g, "")) || 0;
@@ -1922,7 +1923,7 @@ export default function AdminDashboardPage() {
       }
       return { tunai, nonTunai, hasTunai: tunai > 0, hasNonTunai: nonTunai > 0 };
     }
-    if (methodStr === "Tunai") {
+    if (safeMethod === "Tunai") {
       return { tunai: totalAmt, nonTunai: 0, hasTunai: true, hasNonTunai: false };
     }
     return { tunai: 0, nonTunai: totalAmt, hasTunai: false, hasNonTunai: true };
@@ -1930,13 +1931,14 @@ export default function AdminDashboardPage() {
 
   const filteredTransactions = transactions.filter((t) => {
     const matchBranch = effectiveBranch === "all" ? true : t.branchId === effectiveBranch;
+    const pm = String(t.paymentMethod || "");
     const matchPayment =
       trxPaymentFilter === "all"
         ? true
         : trxPaymentFilter === "Split"
-        ? t.paymentMethod.startsWith("Split")
-        : t.paymentMethod === trxPaymentFilter ||
-          (t.paymentMethod.startsWith("Split") && t.paymentMethod.includes(trxPaymentFilter));
+        ? pm.startsWith("Split")
+        : pm === trxPaymentFilter ||
+          (pm.startsWith("Split") && pm.includes(trxPaymentFilter));
     const matchSearch =
       !trxSearchQuery ||
       t.invoiceNo.toLowerCase().includes(trxSearchQuery.toLowerCase()) ||
@@ -3764,13 +3766,13 @@ export default function AdminDashboardPage() {
                     Katalog Layanan Potong &amp; Perawatan
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    {packageList.filter((srv) => !srv.id.startsWith("ADD-") && srv.duration.toLowerCase() !== "add-on").length === 0 ? (
+                    {packageList.filter((srv) => !String(srv.id || "").startsWith("ADD-") && String(srv.duration || "").toLowerCase() !== "add-on").length === 0 ? (
                       <div className="sm:col-span-3 p-6 text-center bg-neutral-50 border border-dashed border-neutral-200 rounded-xl text-xs text-neutral-500">
                         Belum ada paket layanan. Tambahkan paket di menu Manajemen Paket agar tampil di POS.
                       </div>
                     ) : (
                       packageList
-                        .filter((srv) => !srv.id.startsWith("ADD-") && srv.duration.toLowerCase() !== "add-on")
+                        .filter((srv) => !String(srv.id || "").startsWith("ADD-") && String(srv.duration || "").toLowerCase() !== "add-on")
                         .map((srv) => (
                           <button
                             key={srv.id}
@@ -3801,7 +3803,7 @@ export default function AdminDashboardPage() {
                 </div>
 
                 {/* Add-On Services Section (Khusus Layanan Starts From) */}
-                {packageList.some((srv) => srv.id.startsWith("ADD-") || srv.duration.toLowerCase() === "add-on") && (
+                {packageList.some((srv) => String(srv.id || "").startsWith("ADD-") || String(srv.duration || "").toLowerCase() === "add-on") && (
                   <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                     <div className="flex items-center justify-between mb-4">
                       <div>
@@ -3818,7 +3820,7 @@ export default function AdminDashboardPage() {
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                       {packageList
-                        .filter((srv) => srv.id.startsWith("ADD-") || srv.duration.toLowerCase() === "add-on")
+                        .filter((srv) => String(srv.id || "").startsWith("ADD-") || String(srv.duration || "").toLowerCase() === "add-on")
                         .map((addon) => (
                           <button
                             key={addon.id}
@@ -3956,7 +3958,7 @@ export default function AdminDashboardPage() {
                         setRedeemLoyaltyFree(false);
                         const clean = val.replace(/\D/g, "");
                         if (clean.length >= 8) {
-                          const found = customerList.find((c) => c.phone.replace(/\D/g, "") === clean);
+                          const found = customerList.find((c) => (c.phone || "").replace(/\D/g, "") === clean);
                           if (found && !customerName.trim()) {
                             setCustomerName(found.name);
                           }

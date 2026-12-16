@@ -1745,13 +1745,29 @@ export default function AdminDashboardPage() {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = (event) => {
-      const dataUrl = event.target?.result as string;
-      setCapturedPhoto(dataUrl);
+      const rawDataUrl = event.target?.result as string;
+      const img = new window.Image();
+      img.onload = () => {
+        const maxW = 640;
+        const scale = img.width > maxW ? maxW / img.width : 1;
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          setCapturedPhoto(canvas.toDataURL("image/jpeg", 0.72));
+        } else {
+          setCapturedPhoto(rawDataUrl);
+        }
+      };
+      img.onerror = () => setCapturedPhoto(rawDataUrl);
+      img.src = rawDataUrl;
     };
     reader.readAsDataURL(file);
   };
 
-  const submitClockIn = (e: React.FormEvent) => {
+  const submitClockIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setClockInError("");
     setClockInSuccess("");
@@ -1837,17 +1853,30 @@ export default function AdminDashboardPage() {
       lateMinutes,
     };
 
-    setAttendanceList([newAttendance, ...attendanceList]);
-    fetch("/api/attendance", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(newAttendance),
-    }).catch(() => {});
-    setClockInSuccess(
-      `Presensi Berhasil! [${foundCapster.id}] ${foundCapster.name} hadir pukul ${timeStr}. Status: ${status} ${isLate ? `(Terlambat ${lateMinutes} menit - Batas ${studioSettings.attendanceStartTime} WIB)` : "(Tepat Waktu)"}.`
-    );
-    setClockInForm({ capsterId: "" });
-    setCapturedPhoto(null);
+    try {
+      const res = await fetch("/api/attendance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(newAttendance),
+      });
+      const resData = await res.json().catch(() => ({}));
+      if (!res.ok || !resData.ok) {
+        setClockInError(resData.error || "Gagal menyimpan presensi ke server. Silakan coba lagi.");
+        return;
+      }
+      const savedAttendance: AttendanceItem = {
+        ...newAttendance,
+        id: resData.id || newAttendance.id,
+      };
+      setAttendanceList([savedAttendance, ...attendanceList]);
+      setClockInSuccess(
+        `Presensi Berhasil! [${foundCapster.id}] ${foundCapster.name} hadir pukul ${timeStr}. Status: ${status} ${isLate ? `(Terlambat ${lateMinutes} menit - Batas ${studioSettings.attendanceStartTime} WIB)` : "(Tepat Waktu)"}.`
+      );
+      setClockInForm({ capsterId: "" });
+      setCapturedPhoto(null);
+    } catch {
+      setClockInError("Koneksi gagal saat menyimpan presensi ke server.");
+    }
   };
 
   const handleClockOut = async (attId: string) => {

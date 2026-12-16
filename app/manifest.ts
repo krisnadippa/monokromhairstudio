@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "Monokrom Hair Studio",
     short_name: "Monokrom",
     description: "Sistem Reservasi & Manajemen Monokrom Hair Studio Karawang",
-    start_url: "/admin",
+    start_url: "/login",
     scope: "/",
     display: "standalone",
     orientation: "any",

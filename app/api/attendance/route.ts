@@ -14,7 +14,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 403 });
   }
 
-  const parsed = await readJsonWithLimit<Record<string, unknown>>(req, 262144);
+  const parsed = await readJsonWithLimit<Record<string, unknown>>(req, 1572864);
   if (!parsed.ok) return parsed.response;
 
   try {

@@ -51,6 +51,9 @@ export const metadata: Metadata = {
     description: "Editorial Hair Artistry • Contemporary Aesthetics. Monokrom Hair Studio Opening Soon in Karawang.",
     images: ["/images/monokromlogo.jpeg"],
   },
+  other: {
+    google: "notranslate",
+  },
 };
 
 export default function RootLayout({
@@ -59,7 +62,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="h-full antialiased">
+    <html lang="id" translate="no" className="h-full antialiased notranslate">
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />

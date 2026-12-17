@@ -4,6 +4,41 @@ import { getDb } from "@/lib/db";
 import { getServerSession } from "@/lib/auth";
 import { readJsonWithLimit, verifyCsrfOrigin } from "@/lib/security";
 
+export async function GET(req: Request) {
+  const session = await getServerSession();
+  if (!session) {
+    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
+
+  const { searchParams } = new URL(req.url);
+  const id = String(searchParams.get("id") || "").trim().slice(0, 40);
+  if (!id) {
+    return NextResponse.json({ ok: false, error: "ID presensi wajib diisi." }, { status: 400 });
+  }
+
+  try {
+    const sql = getDb();
+    const rows =
+      session.role === "super_admin"
+        ? await sql`SELECT photo_url FROM attendance WHERE id = ${id} LIMIT 1`
+        : session.role === "branch_admin"
+        ? await sql`SELECT photo_url FROM attendance WHERE id = ${id} AND branch_id = ${session.branch} LIMIT 1`
+        : await sql`SELECT photo_url FROM attendance WHERE id = ${id} AND capster_id = ${session.capsterId || session.id} LIMIT 1`;
+
+    if (rows.length === 0) {
+      return NextResponse.json({ ok: false, error: "Foto presensi tidak ditemukan." }, { status: 404 });
+    }
+
+    return NextResponse.json(
+      { ok: true, photoUrl: rows[0].photo_url || null },
+      { headers: { "Cache-Control": "no-store, private" } }
+    );
+  } catch (err) {
+    console.error("GET /api/attendance error:", err);
+    return NextResponse.json({ ok: false, error: "Gagal memuat foto presensi." }, { status: 500 });
+  }
+}
+
 export async function POST(req: Request) {
   if (!verifyCsrfOrigin(req)) {
     return NextResponse.json({ ok: false, error: "Forbidden origin." }, { status: 403 });

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-export type RateLimitBucket = "login_ip" | "login_id" | "booking_ip" | "review_ip";
+export type RateLimitBucket = "login_ip" | "login_id" | "booking_ip" | "review_ip" | "diag_ip";
 
 export interface RateLimitResult {
   allowed: boolean;
@@ -17,6 +17,7 @@ const BUCKET_CONFIG: Record<RateLimitBucket, { max: number; windowMs: number }> 
   login_id: { max: 5, windowMs: 15 * 60 * 1000 },
   booking_ip: { max: 5, windowMs: 10 * 60 * 1000 },
   review_ip: { max: 5, windowMs: 10 * 60 * 1000 },
+  diag_ip: { max: 40, windowMs: 5 * 60 * 1000 },
 };
 
 const globalForRateLimit = globalThis as unknown as {

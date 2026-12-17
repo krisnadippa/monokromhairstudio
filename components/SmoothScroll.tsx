@@ -1,14 +1,29 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { usePathname } from "next/navigation";
 import Lenis from "lenis";
 import "lenis/dist/lenis.css";
 
 export default function SmoothScroll() {
+  const pathname = usePathname();
   const lenisRef = useRef<Lenis | null>(null);
+  const isDisabledRoute = Boolean(
+    pathname && (pathname.startsWith("/admin") || pathname.startsWith("/login"))
+  );
 
   useEffect(() => {
-    // Initialize Lenis smooth scroll
+    if (isDisabledRoute) {
+      if (lenisRef.current) {
+        lenisRef.current.destroy();
+        lenisRef.current = null;
+      }
+      delete (window as unknown as { __lenis?: Lenis }).__lenis;
+      document.documentElement.classList.remove("lenis", "lenis-smooth", "lenis-stopped");
+      return;
+    }
+
+    // Initialize Lenis smooth scroll on public landing page only
     const lenis = new Lenis({
       duration: 1.2,
       easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
@@ -35,9 +50,11 @@ export default function SmoothScroll() {
     return () => {
       cancelAnimationFrame(rafId);
       lenis.destroy();
+      lenisRef.current = null;
       delete (window as unknown as { __lenis?: Lenis }).__lenis;
+      document.documentElement.classList.remove("lenis", "lenis-smooth", "lenis-stopped");
     };
-  }, []);
+  }, [isDisabledRoute]);
 
   return null;
 }

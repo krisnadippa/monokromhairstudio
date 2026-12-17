@@ -37,6 +37,7 @@ export async function GET() {
       capsterCommRows,
       customerRows,
       settingsRows,
+      attendanceCountRows,
     ] = await Promise.all([
       safeQuery("bookings", () =>
         isSuperAdmin
@@ -65,10 +66,10 @@ export async function GET() {
       safeQuery("packages", () => sql`SELECT * FROM packages ORDER BY created_at DESC`),
       safeQuery("attendance", () =>
         isSuperAdmin
-          ? sql`SELECT * FROM attendance ORDER BY created_at DESC`
+          ? sql`SELECT id, capster_id, capster_name, branch_id, role, clock_in, clock_out, status, date, (photo_url IS NOT NULL AND photo_url <> '') AS has_photo, late_minutes FROM attendance ORDER BY created_at DESC LIMIT 150`
           : isBranchAdmin
-          ? sql`SELECT * FROM attendance WHERE branch_id = ${branch} ORDER BY created_at DESC`
-          : sql`SELECT * FROM attendance WHERE capster_id = ${session.capsterId || session.id} ORDER BY created_at DESC`
+          ? sql`SELECT id, capster_id, capster_name, branch_id, role, clock_in, clock_out, status, date, (photo_url IS NOT NULL AND photo_url <> '') AS has_photo, late_minutes FROM attendance WHERE branch_id = ${branch} ORDER BY created_at DESC LIMIT 150`
+          : sql`SELECT id, capster_id, capster_name, branch_id, role, clock_in, clock_out, status, date, (photo_url IS NOT NULL AND photo_url <> '') AS has_photo, late_minutes FROM attendance WHERE capster_id = ${session.capsterId || session.id} ORDER BY created_at DESC LIMIT 150`
       ),
       safeQuery("kasbon", () =>
         isSuperAdmin
@@ -105,6 +106,13 @@ export async function GET() {
       ),
       safeQuery("studio_settings", () =>
         sql`SELECT attendance_start_time, attendance_end_time, loyalty_target_cuts, max_kasbon_amount, whatsapp_cabang1, whatsapp_cabang2 FROM studio_settings WHERE id = 'default' LIMIT 1`
+      ),
+      safeQuery("attendance_counts", () =>
+        isSuperAdmin
+          ? sql`SELECT capster_id, COUNT(*)::int AS total_days FROM attendance GROUP BY capster_id`
+          : isBranchAdmin
+          ? sql`SELECT capster_id, COUNT(*)::int AS total_days FROM attendance WHERE branch_id = ${branch} GROUP BY capster_id`
+          : sql`SELECT capster_id, COUNT(*)::int AS total_days FROM attendance WHERE capster_id = ${session.capsterId || session.id} GROUP BY capster_id`
       ),
     ]);
 
@@ -269,9 +277,12 @@ export async function GET() {
         clockOut: a.clock_out,
         status: a.status,
         date: a.date,
-        photoUrl: a.photo_url || undefined,
+        hasPhoto: Boolean(a.has_photo),
         lateMinutes: Number(a.late_minutes || 0),
       })),
+      attendanceCounts: Object.fromEntries(
+        attendanceCountRows.map((r) => [String(r.capster_id), Number(r.total_days) || 0])
+      ),
       kasbon: kasbonRows.map((k) => ({
         id: k.id,
         capsterName: k.capster_name,

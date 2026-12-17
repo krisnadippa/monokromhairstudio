@@ -4,6 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import {
+  classifyClientError,
+  DiagnosticErrorCode,
+  generateDiagId,
+  reportClientDiagnostic,
+  sendHeartbeatPing,
+} from "@/lib/diagnostics";
 
 // Types
 export type Role = "super_admin" | "branch_admin" | "capster";
@@ -127,6 +134,7 @@ export interface AttendanceItem {
   status: "Tepat Waktu" | "Terlambat" | "Izin" | "Libur";
   date: string;
   photoUrl?: string;
+  hasPhoto?: boolean;
   lateMinutes?: number;
 }
 
@@ -151,7 +159,72 @@ export default function AdminDashboardPage() {
     | "packages"
     | "customers"
     | "general"
+    | "diagnostics"
   >("dashboard");
+
+  const [posErrorState, setPosErrorState] = useState<{
+    errorId: string;
+    code: DiagnosticErrorCode;
+    title: string;
+    message: string;
+  } | null>(null);
+  const [posMountedReady, setPosMountedReady] = useState(false);
+  const [diagCopied, setDiagCopied] = useState(false);
+  const diagDeviceIdRef = useRef<string>("");
+
+  interface DiagLogRow {
+    id: string;
+    errorCode: DiagnosticErrorCode;
+    message: string;
+    stackTrace: string;
+    userId: string;
+    role: string;
+    branchId: string;
+    route: string;
+    endpoint: string;
+    httpStatus: number | null;
+    durationMs: number | null;
+    browser: string;
+    os: string;
+    appVersion: string;
+    networkStatus: string;
+    correlationId: string;
+    occurrenceCount: number;
+    firstSeenAt: string | null;
+    lastSeenAt: string | null;
+  }
+  interface DiagHeartbeatRow {
+    sessionKey: string;
+    userId: string;
+    role: string;
+    branchId: string;
+    activeTab: string;
+    browser: string;
+    os: string;
+    networkStatus: string;
+    visibilityState: string;
+    inferredState: string;
+    ageSec: number;
+    lastPingAt: string | null;
+  }
+  const [diagData, setDiagData] = useState<{
+    summary: {
+      totalToday: number;
+      affectedUsers: number;
+      lastIncidentAt: string | null;
+      byCode: { label: string; count: number }[];
+      byBrowserOs: { label: string; count: number }[];
+      byRoute: { label: string; count: number }[];
+      byBranch: { label: string; count: number }[];
+    };
+    logs: DiagLogRow[];
+    heartbeats: DiagHeartbeatRow[];
+  } | null>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
+  const [diagFilterDate, setDiagFilterDate] = useState("");
+  const [diagFilterCode, setDiagFilterCode] = useState("all");
+  const [diagFilterBranch, setDiagFilterBranch] = useState("all");
+  const [diagFilterBrowser, setDiagFilterBrowser] = useState("");
 
   // User & Branch State
   const [user, setUser] = useState<UserSession>({
@@ -370,10 +443,12 @@ export default function AdminDashboardPage() {
   ];
 
   const addToCart = (item: PosCartItem) => {
+    if (checkoutLockRef.current || isCheckingOut) return;
     setCart((prev) => [...prev, item]);
   };
 
   const removeFromCart = (index: number) => {
+    if (checkoutLockRef.current || isCheckingOut) return;
     setCart((prev) => prev.filter((_, i) => i !== index));
   };
 
@@ -418,7 +493,7 @@ export default function AdminDashboardPage() {
     type: "percentage" as "percentage" | "fixed",
     discountValue: 10,
     minOrder: 50000,
-    maxDiscount: 20000,
+    maxDiscount: 0,
     branchId: "all" as "all" | "cabang1" | "cabang2",
     validUntil: "31 Des 2026",
   });
@@ -534,7 +609,10 @@ export default function AdminDashboardPage() {
       type: newPromoForm.type,
       discountValue: Number(newPromoForm.discountValue) || 10,
       minOrder: Number(newPromoForm.minOrder) || 0,
-      maxDiscount: newPromoForm.type === "percentage" ? Number(newPromoForm.maxDiscount) || 0 : undefined,
+      maxDiscount:
+        newPromoForm.type === "percentage" && Number(newPromoForm.maxDiscount) > 0
+          ? Number(newPromoForm.maxDiscount)
+          : undefined,
       branchId: newPromoForm.branchId,
       isActive: true,
       usedCount: 0,
@@ -554,7 +632,7 @@ export default function AdminDashboardPage() {
       type: "percentage",
       discountValue: 10,
       minOrder: 50000,
-      maxDiscount: 20000,
+      maxDiscount: 0,
       branchId: "all",
       validUntil: "31 Des 2026",
     });
@@ -592,6 +670,10 @@ export default function AdminDashboardPage() {
 
   // Transaction State
   const [transactions, setTransactions] = useState<TransactionItem[]>([]);
+  const [isCheckingOut, setIsCheckingOut] = useState(false);
+  const checkoutLockRef = useRef(false);
+  const [pendingCheckoutInvoiceNo, setPendingCheckoutInvoiceNo] = useState<string | null>(null);
+  const pendingCheckoutInvoiceRef = useRef<string | null>(null);
 
   const [selectedReceipt, setSelectedReceipt] = useState<TransactionItem | null>(null);
   const [trxSearchQuery, setTrxSearchQuery] = useState("");
@@ -613,96 +695,121 @@ export default function AdminDashboardPage() {
     setFinanceSelectedYear(y);
   }, []);
 
+  useEffect(() => {
+    if (cart.length === 0) {
+      pendingCheckoutInvoiceRef.current = null;
+      setPendingCheckoutInvoiceNo(null);
+    }
+  }, [cart.length]);
+
   const processTransaction = async () => {
+    if (checkoutLockRef.current || isCheckingOut) {
+      return;
+    }
     if (cart.length === 0) {
       showToast("Pilih minimal 1 layanan atau produk!", "error");
       return;
     }
-    const receiptNo = `INV-${Date.now().toString().slice(-6)}`;
-    const branchForTrx: "cabang1" | "cabang2" = activePosBranch;
+    checkoutLockRef.current = true;
+    setIsCheckingOut(true);
 
-    const branchNameForTrx =
-      branchForTrx === "cabang1"
-        ? "Studio 1 — Syeh Quro"
-        : "Studio 2 — Telukjambe";
+    const trxStartedAt = Date.now();
+    const trxController = new AbortController();
+    const trxTimeout = setTimeout(() => trxController.abort(), 30000);
 
-    const now = new Date();
-    const wibNow = new Date(now.getTime() + 7 * 60 * 60 * 1000);
-    const currentHour = wibNow.getUTCHours();
-    const currentMin = wibNow.getUTCMinutes();
-    const currentTotalMin = currentHour * 60 + currentMin;
-    const [startH, startM] = studioSettings.attendanceStartTime.split(":").map(Number);
-    const [endH, endM] = studioSettings.attendanceEndTime.split(":").map(Number);
-    const startTotalMin = (startH || 10) * 60 + (startM || 0);
-    const endTotalMin = (endH || 21) * 60 + (endM || 0);
-    const isOvertime = currentTotalMin < startTotalMin || currentTotalMin >= endTotalMin;
-    const timeStr =
-      now.toLocaleString("id-ID", {
-        timeZone: "Asia/Jakarta",
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      }) + " WIB";
-
-    const discount = promoDiscountAmount + loyaltyDiscountAmount;
-    const finalAmount = finalTotalCart;
-    const splitAmount2 = Math.max(0, finalAmount - splitAmount1);
-    const isUsingSplit = paymentMethod === "Split" && finalAmount > 0;
-    if (isUsingSplit) {
-      if (splitMethod1 === splitMethod2) {
-        showToast("Pilih 2 metode pembayaran yang berbeda untuk Split Payment!", "error");
-        return;
-      }
-      if (splitAmount1 <= 0 || splitAmount2 <= 0) {
-        showToast("Nominal Pembayaran 1 dan Pembayaran 2 harus lebih dari Rp 0!", "error");
-        return;
-      }
-    }
-    const paymentLabelForClient = isUsingSplit
-      ? `Split (${splitMethod1} Rp ${splitAmount1.toLocaleString("id-ID")} + ${splitMethod2} Rp ${splitAmount2.toLocaleString("id-ID")})`
-      : paymentMethod === "Split"
-      ? "QRIS"
-      : paymentMethod;
-
-    const groupedItems = Object.values(
-      cart.reduce((acc, item) => {
-        if (!acc[item.id]) {
-          acc[item.id] = { id: item.id, name: item.name, price: item.price, quantity: 0 };
-        }
-        acc[item.id].quantity += 1;
-        return acc;
-      }, {} as Record<string, { id: string; name: string; price: number; quantity: number }>)
-    );
-
-    const newTrx: TransactionItem = {
-      id: receiptNo,
-      invoiceNo: receiptNo,
-      branchId: branchForTrx,
-      branchName: branchNameForTrx,
-      customerName: customerName.trim() || "Pelanggan Studio",
-      capsterName: selectedCapsterPos || "Capster Studio",
-      items: groupedItems,
-      totalAmount: finalAmount,
-      discountAmount: discount > 0 ? discount : undefined,
-      promoCode: appliedPromo
-        ? appliedPromo.code
-        : loyaltyDiscountAmount > 0
-        ? "LOYALTY-6X-GRATIS"
-        : undefined,
-      isOvertime,
-      paymentMethod: paymentLabelForClient,
-      status: "Lunas",
-      createdAtIso: new Date().toISOString(),
-      timestamp: timeStr,
-    };
-
-    // Persist transaction to Neon PostgreSQL with server-side price, promo & loyalty validation
     try {
+      const receiptNo =
+        pendingCheckoutInvoiceRef.current ||
+        pendingCheckoutInvoiceNo ||
+        `INV-${Date.now().toString().slice(-6)}`;
+      if (!pendingCheckoutInvoiceRef.current) {
+        pendingCheckoutInvoiceRef.current = receiptNo;
+        setPendingCheckoutInvoiceNo(receiptNo);
+      }
+
+      const branchForTrx: "cabang1" | "cabang2" = activePosBranch;
+
+      const branchNameForTrx =
+        branchForTrx === "cabang1"
+          ? "Studio 1 — Syeh Quro"
+          : "Studio 2 — Telukjambe";
+
+      const now = new Date();
+      const wibNow = new Date(now.getTime() + 7 * 60 * 60 * 1000);
+      const currentHour = wibNow.getUTCHours();
+      const currentMin = wibNow.getUTCMinutes();
+      const currentTotalMin = currentHour * 60 + currentMin;
+      const [startH, startM] = studioSettings.attendanceStartTime.split(":").map(Number);
+      const [endH, endM] = studioSettings.attendanceEndTime.split(":").map(Number);
+      const startTotalMin = (startH || 10) * 60 + (startM || 0);
+      const endTotalMin = (endH || 21) * 60 + (endM || 0);
+      const isOvertime = currentTotalMin < startTotalMin || currentTotalMin >= endTotalMin;
+      const timeStr =
+        now.toLocaleString("id-ID", {
+          timeZone: "Asia/Jakarta",
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+        }) + " WIB";
+
+      const discount = promoDiscountAmount + loyaltyDiscountAmount;
+      const finalAmount = finalTotalCart;
+      const splitAmount2 = Math.max(0, finalAmount - splitAmount1);
+      const isUsingSplit = paymentMethod === "Split" && finalAmount > 0;
+      if (isUsingSplit) {
+        if (splitMethod1 === splitMethod2) {
+          showToast("Pilih 2 metode pembayaran yang berbeda untuk Split Payment!", "error");
+          return;
+        }
+        if (splitAmount1 <= 0 || splitAmount2 <= 0) {
+          showToast("Nominal Pembayaran 1 dan Pembayaran 2 harus lebih dari Rp 0!", "error");
+          return;
+        }
+      }
+      const paymentLabelForClient = isUsingSplit
+        ? `Split (${splitMethod1} Rp ${splitAmount1.toLocaleString("id-ID")} + ${splitMethod2} Rp ${splitAmount2.toLocaleString("id-ID")})`
+        : paymentMethod === "Split"
+        ? "QRIS"
+        : paymentMethod;
+
+      const groupedItems = Object.values(
+        cart.reduce((acc, item) => {
+          if (!acc[item.id]) {
+            acc[item.id] = { id: item.id, name: item.name, price: item.price, quantity: 0 };
+          }
+          acc[item.id].quantity += 1;
+          return acc;
+        }, {} as Record<string, { id: string; name: string; price: number; quantity: number }>)
+      );
+
+      const newTrx: TransactionItem = {
+        id: receiptNo,
+        invoiceNo: receiptNo,
+        branchId: branchForTrx,
+        branchName: branchNameForTrx,
+        customerName: customerName.trim() || "Pelanggan Studio",
+        capsterName: selectedCapsterPos || "Capster Studio",
+        items: groupedItems,
+        totalAmount: finalAmount,
+        discountAmount: discount > 0 ? discount : undefined,
+        promoCode: appliedPromo
+          ? appliedPromo.code
+          : loyaltyDiscountAmount > 0
+          ? "LOYALTY-6X-GRATIS"
+          : undefined,
+        isOvertime,
+        paymentMethod: paymentLabelForClient,
+        status: "Lunas",
+        createdAtIso: new Date().toISOString(),
+        timestamp: timeStr,
+      };
+
       const res = await fetch("/api/transactions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: trxController.signal,
         body: JSON.stringify({
           ...newTrx,
           paymentMethod: isUsingSplit ? "Split" : paymentLabelForClient,
@@ -719,7 +826,51 @@ export default function AdminDashboardPage() {
         }),
       });
       const resData = await res.json().catch(() => ({}));
+
+      if (res.status === 409) {
+        // Verify via /api/workspace whether this 409 means the invoice was already committed (e.g. post-timeout retry)
+        try {
+          const verifyRes = await fetch("/api/workspace", { cache: "no-store" });
+          const verifyJson = await verifyRes.json().catch(() => ({}));
+          if (verifyRes.ok && verifyJson.ok && Array.isArray(verifyJson.transactions)) {
+            setTransactions(verifyJson.transactions);
+            const existingTrx = (verifyJson.transactions as TransactionItem[]).find(
+              (t) => t.invoiceNo === receiptNo || t.id === receiptNo
+            );
+            if (existingTrx) {
+              setSelectedReceipt(existingTrx);
+              pendingCheckoutInvoiceRef.current = null;
+              setPendingCheckoutInvoiceNo(null);
+              setCart([]);
+              setCustomerName("");
+              setCustomerPhone("");
+              setRedeemLoyaltyFree(false);
+              setSplitAmount1(0);
+              setAppliedPromo(null);
+              setPromoCodeInput("");
+              setPromoFeedback({ type: null, text: "" });
+              showToast(`Transaksi [${receiptNo}] sudah tercatat sebelumnya di server.`, "success");
+              return;
+            }
+          }
+        } catch {
+          // Fall through to error message
+        }
+        showToast(resData.error || "Konflik transaksi (409). Periksa Riwayat Transaksi sebelum mengulang.", "error");
+        return;
+      }
+
       if (!res.ok) {
+        if (res.status >= 500) {
+          reportClientDiagnostic({
+            errorCode: "POS-API-001",
+            message: resData.error || "Server error saat menyimpan transaksi POS.",
+            route: "/admin",
+            endpoint: "/api/transactions",
+            httpStatus: res.status,
+            durationMs: Date.now() - trxStartedAt,
+          });
+        }
         showToast(resData.error || "Gagal menyimpan transaksi.", "error");
         return;
       }
@@ -749,19 +900,38 @@ export default function AdminDashboardPage() {
           appliedPromo ? ` - Diskon Voucher ${appliedPromo.code}: Rp ${(verifiedTrx.discountAmount || 0).toLocaleString("id-ID")}` : ""
         }${loyaltyDiscountAmount > 0 ? " (Klaim Gratis Cukur Loyalty - Cap Reset ke 0)" : ""}`
       );
+      pendingCheckoutInvoiceRef.current = null;
+      setPendingCheckoutInvoiceNo(null);
       setCart([]);
       setCustomerName("");
       setCustomerPhone("");
       setRedeemLoyaltyFree(false);
       setSplitAmount1(0);
-    } catch {
-      showToast("Koneksi gagal saat menyimpan transaksi.", "error");
-      return;
+      setAppliedPromo(null);
+      setPromoCodeInput("");
+      setPromoFeedback({ type: null, text: "" });
+      setTimeout(() => setPosSuccessMsg(""), 6000);
+    } catch (err) {
+      const errObj = err instanceof Error ? err : new Error("Checkout connection error");
+      const isTimeout = errObj.name === "AbortError";
+      reportClientDiagnostic({
+        errorCode: classifyClientError({ message: errObj.message, name: errObj.name, isTimeout }),
+        message: isTimeout ? "Checkout request timeout (>30s)." : errObj.message,
+        route: "/admin",
+        endpoint: "/api/transactions",
+        durationMs: Date.now() - trxStartedAt,
+      });
+      showToast(
+        isTimeout
+          ? "Waktu koneksi habis saat checkout. Periksa menu Riwayat Transaksi terlebih dahulu sebelum mengulang agar tidak terjadi transaksi ganda."
+          : "Koneksi gagal saat checkout. Cek Riwayat Transaksi terlebih dahulu sebelum mencoba ulang.",
+        "error"
+      );
+    } finally {
+      clearTimeout(trxTimeout);
+      checkoutLockRef.current = false;
+      setIsCheckingOut(false);
     }
-    setAppliedPromo(null);
-    setPromoCodeInput("");
-    setPromoFeedback({ type: null, text: "" });
-    setTimeout(() => setPosSuccessMsg(""), 6000);
   };
 
   // Penilaian & Rating Capster State
@@ -1505,11 +1675,29 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // Sync ALL operational data from Neon PostgreSQL (/api/workspace) + 4s real-time poll
+  // Sync ALL operational data from Neon PostgreSQL (/api/workspace)
   const refreshWorkspaceFromDb = async () => {
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
     try {
-      const res = await fetch("/api/workspace", { cache: "no-store" });
-      if (!res.ok) return;
+      const res = await fetch("/api/workspace", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        if (res.status >= 500 || res.status === 401 || res.status === 403) {
+          reportClientDiagnostic({
+            errorCode: res.status >= 500 ? "POS-API-001" : "POS-API-002",
+            message: `Workspace API returned HTTP ${res.status}`,
+            route: "/admin",
+            endpoint: "/api/workspace",
+            httpStatus: res.status,
+            durationMs: Date.now() - startedAt,
+          });
+        }
+        return;
+      }
       const data = await res.json();
       if (!data.ok) return;
       if (Array.isArray(data.bookings)) setBookings(data.bookings);
@@ -1518,6 +1706,9 @@ export default function AdminDashboardPage() {
       if (Array.isArray(data.promos)) setPromoList(data.promos);
       if (Array.isArray(data.packages)) setPackageList(data.packages);
       if (Array.isArray(data.attendance)) setAttendanceList(data.attendance);
+      if (data.attendanceCounts && typeof data.attendanceCounts === "object") {
+        setAttendanceCounts(data.attendanceCounts as Record<string, number>);
+      }
       if (Array.isArray(data.kasbon)) setKasbonList(data.kasbon);
       if (Array.isArray(data.reviews)) setReviewList(data.reviews);
       if (Array.isArray(data.capsters)) setRegisteredCapsters(data.capsters);
@@ -1527,9 +1718,211 @@ export default function AdminDashboardPage() {
         setLastSavedStudioSettings(data.settings);
       }
     } catch (e) {
-      console.error("Workspace sync error:", e);
+      const errObj = e instanceof Error ? e : new Error("Workspace sync error");
+      const isTimeout = errObj.name === "AbortError";
+      reportClientDiagnostic({
+        errorCode: classifyClientError({ message: errObj.message, name: errObj.name, isTimeout }),
+        message: isTimeout ? "Workspace sync timeout (>15s)." : errObj.message,
+        route: "/admin",
+        endpoint: "/api/workspace",
+        durationMs: Date.now() - startedAt,
+      });
+    } finally {
+      clearTimeout(timeoutId);
     }
   };
+
+  const loadDiagnostics = async (overrides?: {
+    date?: string;
+    code?: string;
+    branch?: string;
+    browser?: string;
+  }) => {
+    if (user.role !== "super_admin") return;
+    setDiagLoading(true);
+    try {
+      const params = new URLSearchParams();
+      const d = overrides?.date ?? diagFilterDate;
+      const c = overrides?.code ?? diagFilterCode;
+      const b = overrides?.branch ?? diagFilterBranch;
+      const br = overrides?.browser ?? diagFilterBrowser;
+      if (d) params.set("date", d);
+      if (c && c !== "all") params.set("code", c);
+      if (b && b !== "all") params.set("branch", b);
+      if (br) params.set("browser", br);
+      const res = await fetch(`/api/diagnostics?${params.toString()}`, { cache: "no-store" });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.ok) {
+        setDiagData({ summary: json.summary, logs: json.logs, heartbeats: json.heartbeats });
+      }
+    } catch {
+      // Ignore
+    } finally {
+      setDiagLoading(false);
+    }
+  };
+
+  // Global error, unhandled rejection, and lightweight 90s heartbeat monitoring
+  useEffect(() => {
+    if (!isAuthChecked) return;
+    if (!diagDeviceIdRef.current) {
+      try {
+        const stored = sessionStorage.getItem("monokrom_diag_device");
+        if (stored) {
+          diagDeviceIdRef.current = stored;
+        } else {
+          const id = generateDiagId("COR").slice(0, 20);
+          sessionStorage.setItem("monokrom_diag_device", id);
+          diagDeviceIdRef.current = id;
+        }
+      } catch {
+        diagDeviceIdRef.current = "DEV-" + Math.random().toString(36).slice(2, 8).toUpperCase();
+      }
+    }
+
+    const onError = (event: ErrorEvent) => {
+      const code = classifyClientError({
+        message: event.message,
+        name: event.error?.name,
+        isRenderError: activeTab === "pos",
+      });
+      const errId = generateDiagId("ERR");
+      reportClientDiagnostic({
+        errorId: errId,
+        errorCode: code,
+        message: event.message || "JavaScript runtime error",
+        stackTrace: event.error?.stack || `${event.filename || ""}:${event.lineno || 0}`,
+        route: `/admin#${activeTab}`,
+      });
+      if (activeTab === "pos") {
+        setPosErrorState({
+          errorId: errId,
+          code,
+          title: "POS Kasir Mengalami Kendala",
+          message: "Terjadi gangguan saat memuat modul POS. Laporan teknis sudah dikirim otomatis.",
+        });
+      }
+    };
+
+    const onRejection = (event: PromiseRejectionEvent) => {
+      const reason = event.reason instanceof Error ? event.reason : new Error(String(event.reason || "Unhandled rejection"));
+      const code = classifyClientError({ message: reason.message, name: reason.name });
+      reportClientDiagnostic({
+        errorCode: code,
+        message: reason.message,
+        stackTrace: reason.stack || "",
+        route: `/admin#${activeTab}`,
+      });
+    };
+
+    const onOffline = () => {
+      sendHeartbeatPing({
+        deviceId: diagDeviceIdRef.current,
+        activeTab,
+        visibilityState: document.visibilityState,
+        status: "offline",
+      });
+    };
+
+    const onOnline = () => {
+      sendHeartbeatPing({
+        deviceId: diagDeviceIdRef.current,
+        activeTab,
+        visibilityState: document.visibilityState,
+        status: "active",
+      });
+    };
+
+    const onVis = () => {
+      sendHeartbeatPing({
+        deviceId: diagDeviceIdRef.current,
+        activeTab,
+        visibilityState: document.visibilityState,
+        status: document.visibilityState === "hidden" ? "background" : "active",
+      });
+    };
+
+    const onPageHide = () => {
+      sendHeartbeatPing({
+        deviceId: diagDeviceIdRef.current,
+        activeTab,
+        visibilityState: "pagehide",
+        status: "closed",
+        useBeacon: true,
+      });
+    };
+
+    sendHeartbeatPing({
+      deviceId: diagDeviceIdRef.current,
+      activeTab,
+      visibilityState: document.visibilityState,
+      status: "active",
+    });
+
+    const hbTimer = setInterval(() => {
+      sendHeartbeatPing({
+        deviceId: diagDeviceIdRef.current,
+        activeTab,
+        visibilityState: document.visibilityState,
+        status: document.visibilityState === "hidden" ? "background" : navigator.onLine ? "active" : "offline",
+      });
+    }, 90000);
+
+    window.addEventListener("error", onError);
+    window.addEventListener("unhandledrejection", onRejection);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("pagehide", onPageHide);
+
+    return () => {
+      clearInterval(hbTimer);
+      window.removeEventListener("error", onError);
+      window.removeEventListener("unhandledrejection", onRejection);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("pagehide", onPageHide);
+    };
+  }, [isAuthChecked, activeTab]);
+
+  // POS initial render watchdog (detects POS-LOAD-001 if POS fails to mount within 8s)
+  useEffect(() => {
+    if (activeTab !== "pos") {
+      setPosMountedReady(false);
+      return;
+    }
+    setPosErrorState(null);
+    const readyTimer = requestAnimationFrame(() => {
+      setPosMountedReady(true);
+    });
+    const watchdog = setTimeout(() => {
+      setPosMountedReady((ready) => {
+        if (!ready) {
+          const errId = generateDiagId("ERR");
+          reportClientDiagnostic({
+            errorId: errId,
+            errorCode: "POS-LOAD-001",
+            message: "POS Kasir load timeout (>8s)",
+            route: "/admin#pos",
+            durationMs: 8000,
+          });
+          setPosErrorState({
+            errorId: errId,
+            code: "POS-LOAD-001",
+            title: "POS Kasir Melebihi Batas Waktu Muat",
+            message: "Tampilan POS membutuhkan waktu terlalu lama untuk siap. Silakan muat ulang atau salin laporan.",
+          });
+        }
+        return ready;
+      });
+    }, 8000);
+
+    return () => {
+      cancelAnimationFrame(readyTimer);
+      clearTimeout(watchdog);
+    };
+  }, [activeTab]);
 
   useEffect(() => {
     if (!isAuthChecked) return;
@@ -1670,6 +2063,7 @@ export default function AdminDashboardPage() {
 
   // Attendance State
   const [attendanceList, setAttendanceList] = useState<AttendanceItem[]>([]);
+  const [attendanceCounts, setAttendanceCounts] = useState<Record<string, number>>({});
 
   // Live Camera Attendance States
   const [isCameraActive, setIsCameraActive] = useState(false);
@@ -1682,6 +2076,32 @@ export default function AdminDashboardPage() {
   const [clockInError, setClockInError] = useState("");
   const [clockInSuccess, setClockInSuccess] = useState("");
   const [previewPhotoModal, setPreviewPhotoModal] = useState<string | null>(null);
+  const [loadingPhotoId, setLoadingPhotoId] = useState<string | null>(null);
+
+  const handlePreviewAttendancePhoto = async (att: AttendanceItem) => {
+    if (att.photoUrl) {
+      setPreviewPhotoModal(att.photoUrl);
+      return;
+    }
+    if (!att.hasPhoto) return;
+    setLoadingPhotoId(att.id);
+    try {
+      const res = await fetch(`/api/attendance?id=${encodeURIComponent(att.id)}`);
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok && data.photoUrl) {
+        setAttendanceList((prev) =>
+          prev.map((item) => (item.id === att.id ? { ...item, photoUrl: data.photoUrl } : item))
+        );
+        setPreviewPhotoModal(data.photoUrl);
+      } else {
+        showToast(data.error || "Foto presensi tidak tersedia.", "error");
+      }
+    } catch {
+      showToast("Gagal memuat foto presensi.", "error");
+    } finally {
+      setLoadingPhotoId(null);
+    }
+  };
 
   const startLiveCamera = async () => {
     setClockInError("");
@@ -1867,8 +2287,13 @@ export default function AdminDashboardPage() {
       const savedAttendance: AttendanceItem = {
         ...newAttendance,
         id: resData.id || newAttendance.id,
+        hasPhoto: Boolean(newAttendance.photoUrl),
       };
       setAttendanceList([savedAttendance, ...attendanceList]);
+      setAttendanceCounts((prev) => ({
+        ...prev,
+        [foundCapster.id]: (prev[foundCapster.id] ?? attendanceList.filter((a) => a.capsterId === foundCapster.id).length) + 1,
+      }));
       setClockInSuccess(
         `Presensi Berhasil! [${foundCapster.id}] ${foundCapster.name} hadir pukul ${timeStr}. Status: ${status} ${isLate ? `(Terlambat ${lateMinutes} menit - Batas ${studioSettings.attendanceStartTime} WIB)` : "(Tepat Waktu)"}.`
       );
@@ -3005,7 +3430,7 @@ export default function AdminDashboardPage() {
                   )}
                 </div>
 
-                <div className="pt-2 border-t border-neutral-800">
+                <div className="pt-2 border-t border-neutral-800 space-y-1">
                   <button
                     type="button"
                     onClick={() => {
@@ -3023,6 +3448,24 @@ export default function AdminDashboardPage() {
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
                     </svg>
                     <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>GENERAL</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab("diagnostics");
+                      setIsSidebarOpen(false);
+                      loadDiagnostics();
+                    }}
+                    className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
+                      activeTab === "diagnostics"
+                        ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
+                        : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
+                    }`}
+                  >
+                    <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                    </svg>
+                    <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>MONITORING ERROR</span>
                   </button>
                 </div>
                 </>
@@ -3080,6 +3523,7 @@ export default function AdminDashboardPage() {
                 {activeTab === "packages" && "Manajemen Paket Layanan Studio"}
                 {activeTab === "customers" && "Manajemen Customer & Kartu Loyalty"}
                 {activeTab === "general" && "Pengaturan General & Jadwal Operasional"}
+                {activeTab === "diagnostics" && "Monitoring Error & Diagnostik POS"}
                 {activeTab === "reviews" && (user.role === "capster" ? "Penilaian & Ulasan Pelanggan Saya" : "Rekapitulasi Penilaian Kinerja Seluruh Capster")}
                 {activeTab === "finance" && "Laporan Keuangan & Omset Cabang"}
                 {activeTab === "attendance" && "Data Presensi & Kehadiran Capster"}
@@ -3778,7 +4222,46 @@ export default function AdminDashboardPage() {
               </div>
             </div>
           )}
-          {activeTab === "pos" && (
+          {activeTab === "pos" && posErrorState && (
+            <div className="max-w-md mx-auto bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <span className="px-2.5 py-1 bg-rose-100 text-rose-800 border border-rose-300 rounded-xl text-[10px] font-mono font-bold">
+                  {posErrorState.code}
+                </span>
+                <span className="text-[10px] font-mono text-neutral-500">{posErrorState.errorId}</span>
+              </div>
+              <h3 className="font-serif text-lg font-bold text-neutral-950">{posErrorState.title}</h3>
+              <p className="text-xs text-neutral-600 leading-relaxed">{posErrorState.message}</p>
+              <div className="grid grid-cols-2 gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPosErrorState(null);
+                    setPosMountedReady(false);
+                    refreshWorkspaceFromDb();
+                  }}
+                  className="py-2.5 px-3 bg-neutral-950 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold cursor-pointer"
+                >
+                  Coba Muat Ulang
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const txt = `Monokrom POS Error\nID: ${posErrorState.errorId}\nKode: ${posErrorState.code}\nCabang: ${user.branchName}`;
+                    navigator.clipboard?.writeText(txt).then(() => {
+                      setDiagCopied(true);
+                      setTimeout(() => setDiagCopied(false), 2500);
+                    }).catch(() => {});
+                  }}
+                  className="py-2.5 px-3 bg-neutral-100 hover:bg-neutral-200 text-neutral-900 rounded-xl border-2 border-neutral-950 text-xs font-bold cursor-pointer"
+                >
+                  {diagCopied ? "Laporan Disalin" : "Salin Laporan"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "pos" && !posErrorState && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               {/* Left Catalogue (8 Cols) */}
               <div className="lg:col-span-8 space-y-6">
@@ -4121,8 +4604,9 @@ export default function AdminDashboardPage() {
                         <div className="flex items-center gap-1 flex-shrink-0">
                           <button
                             type="button"
+                            disabled={isCheckingOut}
                             onClick={() => removeFromCart(firstIdx)}
-                            className="w-6 h-6 rounded-xl bg-white border-2 border-neutral-950 text-neutral-700 hover:bg-neutral-100 font-bold flex items-center justify-center cursor-pointer"
+                            className="w-6 h-6 rounded-xl bg-white border-2 border-neutral-950 text-neutral-700 hover:bg-neutral-100 font-bold flex items-center justify-center cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             title="Kurangi 1"
                           >
                             -
@@ -4132,16 +4616,21 @@ export default function AdminDashboardPage() {
                           </span>
                           <button
                             type="button"
+                            disabled={isCheckingOut}
                             onClick={() => addToCart(item)}
-                            className="w-6 h-6 rounded-xl bg-white border-2 border-neutral-950 text-neutral-700 hover:bg-neutral-100 font-bold flex items-center justify-center cursor-pointer"
+                            className="w-6 h-6 rounded-xl bg-white border-2 border-neutral-950 text-neutral-700 hover:bg-neutral-100 font-bold flex items-center justify-center cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             title="Tambah 1"
                           >
                             +
                           </button>
                           <button
                             type="button"
-                            onClick={() => setCart((prev) => prev.filter((c) => c.id !== item.id))}
-                            className="w-6 h-6 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 font-bold flex items-center justify-center ml-1 cursor-pointer"
+                            disabled={isCheckingOut}
+                            onClick={() => {
+                              if (checkoutLockRef.current || isCheckingOut) return;
+                              setCart((prev) => prev.filter((c) => c.id !== item.id));
+                            }}
+                            className="w-6 h-6 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 font-bold flex items-center justify-center ml-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             title="Hapus item"
                           >
                             ×
@@ -4332,10 +4821,10 @@ export default function AdminDashboardPage() {
                   <button
                     type="button"
                     onClick={processTransaction}
-                    disabled={cart.length === 0}
+                    disabled={cart.length === 0 || isCheckingOut}
                     className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold uppercase tracking-wider rounded-xl transition-all shadow-[4px_4px_0px_#0a0a0a] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                   >
-                    Selesaikan Transaksi &amp; Cetak
+                    {isCheckingOut ? "Memproses..." : "Selesaikan Transaksi & Cetak"}
                   </button>
                 </div>
               </div>
@@ -5335,6 +5824,15 @@ export default function AdminDashboardPage() {
                                   className="w-full h-full object-cover"
                                 />
                               </button>
+                            ) : att.hasPhoto ? (
+                              <button
+                                type="button"
+                                onClick={() => handlePreviewAttendancePhoto(att)}
+                                disabled={loadingPhotoId === att.id}
+                                className="px-2.5 py-1.5 rounded-xl border-2 border-neutral-950 bg-neutral-100 hover:bg-neutral-200 text-[10px] font-bold text-neutral-900 shadow-[2px_2px_0px_#0a0a0a] cursor-pointer whitespace-nowrap disabled:opacity-50"
+                              >
+                                {loadingPhotoId === att.id ? "Memuat..." : "Lihat Foto"}
+                              </button>
                             ) : (
                               <span className="text-neutral-400 text-[10px]">No Photo</span>
                             )}
@@ -5673,7 +6171,9 @@ export default function AdminDashboardPage() {
                   })
                   .map((c) => {
                     // Default values
-                    const daysPresent = attendanceList.filter((a) => a.capsterId === c.id).length;
+                    const daysPresent =
+                      attendanceCounts[c.id] ??
+                      attendanceList.filter((a) => a.capsterId === c.id).length;
                     const totalBasePay = c.baseMonthlyPay || 0;
                     const baseDaily = Math.round(totalBasePay / 26);
                     const capsterOvertimeTrx = transactions
@@ -5918,7 +6418,9 @@ export default function AdminDashboardPage() {
                           </td>
                           <td className="p-3.5 font-bold text-emerald-700">
                             {p.type === "percentage"
-                              ? `${p.discountValue}% (Maks Rp ${(p.maxDiscount || 0).toLocaleString("id-ID")})`
+                              ? p.maxDiscount && p.maxDiscount > 0
+                                ? `${p.discountValue}% (Maks Rp ${p.maxDiscount.toLocaleString("id-ID")})`
+                                : `${p.discountValue}% (Tanpa Batas)`
                               : `Potongan Rp ${p.discountValue.toLocaleString("id-ID")}`}
                           </td>
                           <td className="p-3.5 text-neutral-600">
@@ -6160,6 +6662,257 @@ export default function AdminDashboardPage() {
                     </button>
                   </div>
                 </form>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "diagnostics" && user.role === "super_admin" && (
+            <div className="space-y-6">
+              <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h3 className="font-serif text-lg font-bold text-neutral-900">
+                    Monitoring Error &amp; Heartbeat POS (Khusus Super Admin)
+                  </h3>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    Pantau error client-side, timeout API, dan status koneksi perangkat kasir secara jarak jauh.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => loadDiagnostics()}
+                  disabled={diagLoading}
+                  className="px-4 py-2 bg-neutral-950 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {diagLoading ? "Memuat..." : "Muat Ulang Data"}
+                </button>
+              </div>
+
+              {/* Filters */}
+              <div className="bg-white p-4 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Tanggal</label>
+                  <input
+                    type="date"
+                    value={diagFilterDate}
+                    onChange={(e) => {
+                      setDiagFilterDate(e.target.value);
+                      loadDiagnostics({ date: e.target.value });
+                    }}
+                    className="w-full px-3 py-1.5 border-2 border-neutral-950 rounded-xl bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Kode Error</label>
+                  <select
+                    value={diagFilterCode}
+                    onChange={(e) => {
+                      setDiagFilterCode(e.target.value);
+                      loadDiagnostics({ code: e.target.value });
+                    }}
+                    className="w-full px-3 py-1.5 border-2 border-neutral-950 rounded-xl bg-white"
+                  >
+                    <option value="all">Semua Kode</option>
+                    <option value="POS-LOAD-001">POS-LOAD-001</option>
+                    <option value="POS-API-001">POS-API-001</option>
+                    <option value="POS-API-002">POS-API-002</option>
+                    <option value="POS-NET-001">POS-NET-001</option>
+                    <option value="POS-RENDER-001">POS-RENDER-001</option>
+                    <option value="POS-CHUNK-001">POS-CHUNK-001</option>
+                    <option value="POS-MEM-001">POS-MEM-001</option>
+                    <option value="POS-UNKNOWN-001">POS-UNKNOWN-001</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Cabang</label>
+                  <select
+                    value={diagFilterBranch}
+                    onChange={(e) => {
+                      setDiagFilterBranch(e.target.value);
+                      loadDiagnostics({ branch: e.target.value });
+                    }}
+                    className="w-full px-3 py-1.5 border-2 border-neutral-950 rounded-xl bg-white"
+                  >
+                    <option value="all">Semua Cabang</option>
+                    <option value="cabang1">cabang1 (Syeh Quro)</option>
+                    <option value="cabang2">cabang2 (Telukjambe)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Browser / OS</label>
+                  <input
+                    type="text"
+                    value={diagFilterBrowser}
+                    onChange={(e) => {
+                      setDiagFilterBrowser(e.target.value);
+                      loadDiagnostics({ browser: e.target.value });
+                    }}
+                    placeholder="Contoh: Chrome / Android"
+                    className="w-full px-3 py-1.5 border-2 border-neutral-950 rounded-xl bg-white"
+                  />
+                </div>
+              </div>
+
+              {/* KPI Summary */}
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                <div className="bg-white p-4 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase font-bold text-neutral-500">Total Error Hari Ini</span>
+                  <div className="text-2xl font-serif font-bold text-neutral-950 mt-1">
+                    {diagData?.summary.totalToday ?? 0}
+                  </div>
+                </div>
+                <div className="bg-white p-4 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase font-bold text-neutral-500">Pengguna Terdampak</span>
+                  <div className="text-2xl font-serif font-bold text-neutral-950 mt-1">
+                    {diagData?.summary.affectedUsers ?? 0}
+                  </div>
+                </div>
+                <div className="bg-white p-4 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase font-bold text-neutral-500">Sesi Heartbeat</span>
+                  <div className="text-2xl font-serif font-bold text-neutral-950 mt-1">
+                    {diagData?.heartbeats.length ?? 0}
+                  </div>
+                </div>
+                <div className="bg-white p-4 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase font-bold text-neutral-500">Kejadian Terakhir</span>
+                  <div className="text-xs font-mono font-bold text-neutral-800 mt-2">
+                    {diagData?.summary.lastIncidentAt
+                      ? new Date(diagData.summary.lastIncidentAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" }) + " WIB"
+                      : "-"}
+                  </div>
+                </div>
+              </div>
+
+              {/* Breakdown Grid */}
+              {diagData && (
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
+                  {[
+                    { title: "Per Kode Error", items: diagData.summary.byCode },
+                    { title: "Per Browser / OS", items: diagData.summary.byBrowserOs },
+                    { title: "Per Route", items: diagData.summary.byRoute },
+                    { title: "Per Cabang", items: diagData.summary.byBranch },
+                  ].map((grp) => (
+                    <div key={grp.title} className="bg-white p-4 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                      <h4 className="font-bold text-[11px] uppercase tracking-wider text-neutral-500 mb-2">{grp.title}</h4>
+                      {grp.items.length === 0 ? (
+                        <p className="text-neutral-400 text-[11px]">Belum ada data.</p>
+                      ) : (
+                        <ul className="space-y-1">
+                          {grp.items.slice(0, 6).map((it) => (
+                            <li key={it.label} className="flex justify-between font-medium">
+                              <span className="truncate pr-2">{it.label}</span>
+                              <span className="font-mono font-bold">{it.count}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Heartbeats Table */}
+              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                <div className="p-4 border-b border-neutral-200">
+                  <h4 className="font-serif text-base font-bold text-neutral-900">Status Heartbeat Perangkat</h4>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-neutral-950 text-white text-[10px] uppercase font-bold">
+                      <tr>
+                        <th className="p-3">User / Role</th>
+                        <th className="p-3">Cabang</th>
+                        <th className="p-3">Tab Aktif</th>
+                        <th className="p-3">Browser / OS</th>
+                        <th className="p-3">Status Indikasi</th>
+                        <th className="p-3">Ping Terakhir</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-neutral-200">
+                      {!diagData || diagData.heartbeats.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="p-6 text-center text-neutral-400">Belum ada heartbeat tercatat.</td>
+                        </tr>
+                      ) : (
+                        diagData.heartbeats.map((hb) => (
+                          <tr key={hb.sessionKey}>
+                            <td className="p-3 font-mono font-bold">{hb.userId} ({hb.role})</td>
+                            <td className="p-3">{hb.branchId}</td>
+                            <td className="p-3 font-mono">{hb.activeTab}</td>
+                            <td className="p-3">{hb.browser} • {hb.os}</td>
+                            <td className="p-3">
+                              <span className={`px-2 py-0.5 rounded-xl text-[10px] font-bold ${
+                                hb.inferredState.startsWith("Indikasi")
+                                  ? "bg-rose-100 text-rose-800"
+                                  : hb.inferredState === "Aktif"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-neutral-100 text-neutral-700"
+                              }`}>
+                                {hb.inferredState}
+                              </span>
+                            </td>
+                            <td className="p-3 text-neutral-500">
+                              {hb.lastPingAt ? new Date(hb.lastPingAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" }) + " WIB" : "-"}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Error Logs Table */}
+              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                <div className="p-4 border-b border-neutral-200">
+                  <h4 className="font-serif text-base font-bold text-neutral-900">Detail Laporan Error (Deduplicated)</h4>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-neutral-950 text-white text-[10px] uppercase font-bold">
+                      <tr>
+                        <th className="p-3">ID &amp; Kode</th>
+                        <th className="p-3">Pesan &amp; Endpoint</th>
+                        <th className="p-3">User &amp; Cabang</th>
+                        <th className="p-3">Browser / OS</th>
+                        <th className="p-3 text-center">Jml</th>
+                        <th className="p-3">Terakhir</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-neutral-200">
+                      {!diagData || diagData.logs.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="p-6 text-center text-neutral-400">Belum ada error tercatat.</td>
+                        </tr>
+                      ) : (
+                        diagData.logs.map((lg) => (
+                          <tr key={lg.id} className="align-top">
+                            <td className="p-3 whitespace-nowrap">
+                              <span className="px-2 py-0.5 rounded-xl bg-rose-100 text-rose-800 font-mono text-[10px] font-bold block w-fit">
+                                {lg.errorCode}
+                              </span>
+                              <span className="font-mono text-[10px] text-neutral-400 block mt-1">{lg.id}</span>
+                            </td>
+                            <td className="p-3 max-w-md">
+                              <div className="font-semibold text-neutral-900 break-words">{lg.message}</div>
+                              <div className="text-[10px] font-mono text-neutral-500 mt-0.5">
+                                {lg.route} {lg.endpoint ? `• ${lg.endpoint}` : ""} {lg.httpStatus ? `• HTTP ${lg.httpStatus}` : ""} {lg.durationMs ? `• ${lg.durationMs}ms` : ""}
+                              </div>
+                            </td>
+                            <td className="p-3 whitespace-nowrap">
+                              <span className="font-mono font-bold block">{lg.userId}</span>
+                              <span className="text-[10px] text-neutral-500">{lg.role} • {lg.branchId}</span>
+                            </td>
+                            <td className="p-3 whitespace-nowrap">{lg.browser} • {lg.os}</td>
+                            <td className="p-3 text-center font-mono font-bold">{lg.occurrenceCount}x</td>
+                            <td className="p-3 whitespace-nowrap text-neutral-500">
+                              {lg.lastSeenAt ? new Date(lg.lastSeenAt).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" }) + " WIB" : "-"}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}
@@ -8249,6 +9002,24 @@ export default function AdminDashboardPage() {
                   />
                 </div>
               </div>
+
+              {newPromoForm.type === "percentage" && (
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    Maksimal Potongan (Rp) — Kosong / 0 = Tanpa Batas
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={formatRibuan(newPromoForm.maxDiscount)}
+                    onChange={(e) =>
+                      setNewPromoForm({ ...newPromoForm, maxDiscount: parseRibuan(e.target.value) })
+                    }
+                    placeholder="Kosongkan agar diskon % penuh tanpa batas"
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs font-mono font-bold focus:outline-none focus:border-neutral-900"
+                  />
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>

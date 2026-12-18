@@ -126,16 +126,40 @@ html.lenis, html.lenis body {
 }
 
 @media print {
-  body * {
-    visibility: hidden !important;
+  html,
+  body {
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
   }
-  #payroll-slip-printable,
-  #payroll-slip-printable * {
-    visibility: visible !important;
+  body *:not(#payroll-slip-printable):not(#payroll-slip-printable *):not(#payroll-recap-printable):not(#payroll-recap-printable *):not(:has(#payroll-slip-printable)):not(:has(#payroll-recap-printable)) {
+    display: none !important;
+  }
+  *:has(> #payroll-slip-printable),
+  *:has(> #payroll-recap-printable),
+  *:has(#payroll-slip-printable),
+  *:has(#payroll-recap-printable) {
+    position: static !important;
+    inset: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: transparent !important;
+    backdrop-filter: none !important;
+    box-shadow: none !important;
+    border: none !important;
+    transform: none !important;
+    animation: none !important;
+    display: block !important;
   }
   #payroll-slip-printable {
-    position: fixed !important;
-    inset: 0 !important;
+    position: static !important;
     margin: 0 auto !important;
     width: 100% !important;
     max-width: 540px !important;
@@ -143,7 +167,40 @@ html.lenis, html.lenis body {
     border: 1px solid #0a0a0a !important;
     background: #ffffff !important;
   }
-  #payroll-slip-printable .no-print {
+  #payroll-recap-printable {
+    position: static !important;
+    margin: 0 !important;
+    padding: 4px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+    animation: none !important;
+    transform: none !important;
+  }
+  #payroll-recap-printable .overflow-x-auto {
+    overflow: visible !important;
+  }
+  #payroll-recap-printable table {
+    width: 100% !important;
+    font-size: 9.5px !important;
+    border-collapse: collapse !important;
+  }
+  #payroll-recap-printable th,
+  #payroll-recap-printable td {
+    padding: 5px 6px !important;
+    border: 1px solid #d4d4d4 !important;
+    white-space: nowrap !important;
+  }
+  #payroll-recap-printable thead th {
+    background-color: #0a0a0a !important;
+    color: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  #payroll-slip-printable .no-print,
+  #payroll-recap-printable .no-print {
     display: none !important;
   }
 }

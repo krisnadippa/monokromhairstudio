@@ -13,7 +13,7 @@ export async function GET() {
   try {
     const sql = getDb();
     const rows = await sql`
-      SELECT attendance_start_time, attendance_end_time, loyalty_target_cuts, max_kasbon_amount, whatsapp_cabang1, whatsapp_cabang2
+      SELECT *
       FROM studio_settings
       WHERE id = 'default'
       LIMIT 1
@@ -28,6 +28,9 @@ export async function GET() {
         maxKasbonAmount: Number(row?.max_kasbon_amount) || 500000,
         whatsappCabang1: String(row?.whatsapp_cabang1 || ""),
         whatsappCabang2: String(row?.whatsapp_cabang2 || ""),
+        monthlyLeaveLimit: Math.max(0, Number(row?.monthly_leave_limit ?? 4)),
+        absencePenaltyPerDay: Math.max(0, Number(row?.absence_penalty_per_day ?? 50000)),
+        diagnosticsHeartbeatEnabled: row?.diagnostics_heartbeat_enabled !== false,
       },
     });
   } catch (err) {
@@ -41,6 +44,9 @@ export async function GET() {
         maxKasbonAmount: 500000,
         whatsappCabang1: "",
         whatsappCabang2: "",
+        monthlyLeaveLimit: 4,
+        absencePenaltyPerDay: 50000,
+        diagnosticsHeartbeatEnabled: true,
       },
     });
   }
@@ -67,6 +73,9 @@ export async function POST(req: Request) {
     const maxKasbonAmount = Math.max(0, Number(body.maxKasbonAmount) ?? 500000);
     const whatsappCabang1 = normalizeWaDigits(body.whatsappCabang1);
     const whatsappCabang2 = normalizeWaDigits(body.whatsappCabang2);
+    const monthlyLeaveLimit = Math.max(0, Math.min(31, Math.floor(Number(body.monthlyLeaveLimit ?? 4))));
+    const absencePenaltyPerDay = Math.max(0, Math.min(10000000, Math.round(Number(body.absencePenaltyPerDay ?? 50000))));
+    const diagnosticsHeartbeatEnabled = body.diagnosticsHeartbeatEnabled !== false;
 
     if (!/^\d{2}:\d{2}$/.test(startTime) || !/^\d{2}:\d{2}$/.test(endTime)) {
       return NextResponse.json({ ok: false, error: "Format jam harus HH:MM (contoh: 10:00)." }, { status: 400 });
@@ -86,8 +95,12 @@ export async function POST(req: Request) {
       )
     `;
     await sql`
-      INSERT INTO studio_settings (id, attendance_start_time, attendance_end_time, loyalty_target_cuts, max_kasbon_amount, whatsapp_cabang1, whatsapp_cabang2, updated_at)
-      VALUES ('default', ${startTime}, ${endTime}, ${loyaltyTargetCuts}, ${maxKasbonAmount}, ${whatsappCabang1}, ${whatsappCabang2}, NOW())
+      ALTER TABLE studio_settings
+      ADD COLUMN IF NOT EXISTS diagnostics_heartbeat_enabled BOOLEAN NOT NULL DEFAULT TRUE
+    `;
+    await sql`
+      INSERT INTO studio_settings (id, attendance_start_time, attendance_end_time, loyalty_target_cuts, max_kasbon_amount, whatsapp_cabang1, whatsapp_cabang2, monthly_leave_limit, absence_penalty_per_day, diagnostics_heartbeat_enabled, updated_at)
+      VALUES ('default', ${startTime}, ${endTime}, ${loyaltyTargetCuts}, ${maxKasbonAmount}, ${whatsappCabang1}, ${whatsappCabang2}, ${monthlyLeaveLimit}, ${absencePenaltyPerDay}, ${diagnosticsHeartbeatEnabled}, NOW())
       ON CONFLICT (id) DO UPDATE SET
         attendance_start_time = EXCLUDED.attendance_start_time,
         attendance_end_time = EXCLUDED.attendance_end_time,
@@ -95,12 +108,15 @@ export async function POST(req: Request) {
         max_kasbon_amount = EXCLUDED.max_kasbon_amount,
         whatsapp_cabang1 = EXCLUDED.whatsapp_cabang1,
         whatsapp_cabang2 = EXCLUDED.whatsapp_cabang2,
+        monthly_leave_limit = EXCLUDED.monthly_leave_limit,
+        absence_penalty_per_day = EXCLUDED.absence_penalty_per_day,
+        diagnostics_heartbeat_enabled = EXCLUDED.diagnostics_heartbeat_enabled,
         updated_at = NOW()
     `;
 
     return NextResponse.json({
       ok: true,
-      settings: { attendanceStartTime: startTime, attendanceEndTime: endTime, loyaltyTargetCuts, maxKasbonAmount, whatsappCabang1, whatsappCabang2 },
+      settings: { attendanceStartTime: startTime, attendanceEndTime: endTime, loyaltyTargetCuts, maxKasbonAmount, whatsappCabang1, whatsappCabang2, monthlyLeaveLimit, absencePenaltyPerDay, diagnosticsHeartbeatEnabled },
     });
   } catch (err) {
     console.error("POST /api/settings error:", err);

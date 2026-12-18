@@ -138,6 +138,31 @@ export interface AttendanceItem {
   lateMinutes?: number;
 }
 
+export interface ExpenseItem {
+  id: string;
+  branchId: "cabang1" | "cabang2";
+  branchName: string;
+  category: string;
+  description: string;
+  amount: number;
+  expenseDate: string;
+  createdBy: string;
+  createdAtIso?: string;
+}
+
+export interface PayrollPaymentItem {
+  id: string;
+  capsterId: string;
+  capsterName: string;
+  branchId: "cabang1" | "cabang2";
+  periodYm: string;
+  basePayNet: number;
+  commissionTotal: number;
+  totalPaid: number;
+  paidBy: string;
+  paidAtIso?: string;
+}
+
 export default function AdminDashboardPage() {
   const router = useRouter();
 
@@ -365,6 +390,9 @@ export default function AdminDashboardPage() {
     maxKasbonAmount: number;
     whatsappCabang1: string;
     whatsappCabang2: string;
+    monthlyLeaveLimit: number;
+    absencePenaltyPerDay: number;
+    diagnosticsHeartbeatEnabled: boolean;
   }>({
     attendanceStartTime: "10:00",
     attendanceEndTime: "21:00",
@@ -372,6 +400,9 @@ export default function AdminDashboardPage() {
     maxKasbonAmount: 500000,
     whatsappCabang1: "",
     whatsappCabang2: "",
+    monthlyLeaveLimit: 4,
+    absencePenaltyPerDay: 50000,
+    diagnosticsHeartbeatEnabled: true,
   });
   const [lastSavedStudioSettings, setLastSavedStudioSettings] = useState(studioSettings);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
@@ -408,6 +439,12 @@ export default function AdminDashboardPage() {
         studioSettings.whatsappCabang2 !== lastSavedStudioSettings.whatsappCabang2
       ) {
         changedParts.push("WhatsApp Cabang");
+      }
+      if (
+        studioSettings.monthlyLeaveLimit !== lastSavedStudioSettings.monthlyLeaveLimit ||
+        studioSettings.absencePenaltyPerDay !== lastSavedStudioSettings.absencePenaltyPerDay
+      ) {
+        changedParts.push("Jatah Libur & Potongan");
       }
 
       const nextSaved = data.settings || studioSettings;
@@ -670,6 +707,22 @@ export default function AdminDashboardPage() {
 
   // Transaction State
   const [transactions, setTransactions] = useState<TransactionItem[]>([]);
+  const [expenseList, setExpenseList] = useState<ExpenseItem[]>([]);
+  const [isAddExpenseModalOpen, setIsAddExpenseModalOpen] = useState(false);
+  const [isSavingExpense, setIsSavingExpense] = useState(false);
+  const [expenseForm, setExpenseForm] = useState<{
+    branchId: "cabang1" | "cabang2";
+    category: string;
+    description: string;
+    amount: number;
+    expenseDate: string;
+  }>({
+    branchId: "cabang1",
+    category: "Perlengkapan Studio",
+    description: "",
+    amount: 0,
+    expenseDate: "",
+  });
   const [isCheckingOut, setIsCheckingOut] = useState(false);
   const checkoutLockRef = useRef(false);
   const [pendingCheckoutInvoiceNo, setPendingCheckoutInvoiceNo] = useState<string | null>(null);
@@ -678,21 +731,35 @@ export default function AdminDashboardPage() {
   const [selectedReceipt, setSelectedReceipt] = useState<TransactionItem | null>(null);
   const [trxSearchQuery, setTrxSearchQuery] = useState("");
   const [trxPaymentFilter, setTrxPaymentFilter] = useState<string>("all");
+  const [trxDateFilterMode, setTrxDateFilterMode] = useState<"today" | "yesterday" | "7days" | "all" | "custom">("today");
+  const [trxSelectedDate, setTrxSelectedDate] = useState<string>("");
+  const [attDateFilterMode, setAttDateFilterMode] = useState<"today" | "yesterday" | "7days" | "all" | "custom">("today");
+  const [attSelectedDate, setAttSelectedDate] = useState<string>("");
 
   // Finance Report Period Filter State
   const [financePeriodMode, setFinancePeriodMode] = useState<"daily" | "weekly" | "monthly">("monthly");
   const [financeSelectedDate, setFinanceSelectedDate] = useState<string>("2026-12-03");
   const [financeSelectedMonth, setFinanceSelectedMonth] = useState<number>(12);
   const [financeSelectedYear, setFinanceSelectedYear] = useState<number>(2026);
+  const [payrollSelectedMonth, setPayrollSelectedMonth] = useState<number>(12);
+  const [payrollSelectedYear, setPayrollSelectedYear] = useState<number>(2026);
+  const [payrollPayments, setPayrollPayments] = useState<PayrollPaymentItem[]>([]);
+  const [isPayingCapsterId, setIsPayingCapsterId] = useState<string | null>(null);
 
   useEffect(() => {
     const wibNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
     const y = wibNow.getUTCFullYear();
     const m = String(wibNow.getUTCMonth() + 1).padStart(2, "0");
     const d = String(wibNow.getUTCDate()).padStart(2, "0");
-    setFinanceSelectedDate(`${y}-${m}-${d}`);
+    const todayStr = `${y}-${m}-${d}`;
+    setFinanceSelectedDate(todayStr);
     setFinanceSelectedMonth(wibNow.getUTCMonth() + 1);
     setFinanceSelectedYear(y);
+    setPayrollSelectedMonth(wibNow.getUTCMonth() + 1);
+    setPayrollSelectedYear(y);
+    setTrxSelectedDate((prev) => prev || todayStr);
+    setAttSelectedDate((prev) => prev || todayStr);
+    setExpenseForm((prev) => ({ ...prev, expenseDate: prev.expenseDate || todayStr }));
   }, []);
 
   useEffect(() => {
@@ -963,8 +1030,9 @@ export default function AdminDashboardPage() {
   }, []);
 
 
-    // Kasbon State
+  // Kasbon State
   const [kasbonList, setKasbonList] = useState<KasbonItem[]>([]);
+  const [isNotifOpen, setIsNotifOpen] = useState(false);
 
   const [kasbonForm, setKasbonForm] = useState({
     capsterName: user.role === "capster" ? user.name.split(" (")[0] : "",
@@ -1702,6 +1770,8 @@ export default function AdminDashboardPage() {
       if (!data.ok) return;
       if (Array.isArray(data.bookings)) setBookings(data.bookings);
       if (Array.isArray(data.transactions)) setTransactions(data.transactions);
+      if (Array.isArray(data.expenses)) setExpenseList(data.expenses);
+      if (Array.isArray(data.payrollPayments)) setPayrollPayments(data.payrollPayments);
       if (Array.isArray(data.inventory)) setStockList(data.inventory);
       if (Array.isArray(data.promos)) setPromoList(data.promos);
       if (Array.isArray(data.packages)) setPackageList(data.packages);
@@ -1852,31 +1922,33 @@ export default function AdminDashboardPage() {
       });
     };
 
-    sendHeartbeatPing({
-      deviceId: diagDeviceIdRef.current,
-      activeTab,
-      visibilityState: document.visibilityState,
-      status: "active",
-    });
+    window.addEventListener("error", onError);
+    window.addEventListener("unhandledrejection", onRejection);
 
-    const hbTimer = setInterval(() => {
+    let hbTimer: ReturnType<typeof setInterval> | null = null;
+    if (studioSettings.diagnosticsHeartbeatEnabled) {
       sendHeartbeatPing({
         deviceId: diagDeviceIdRef.current,
         activeTab,
         visibilityState: document.visibilityState,
-        status: document.visibilityState === "hidden" ? "background" : navigator.onLine ? "active" : "offline",
+        status: "active",
       });
-    }, 90000);
-
-    window.addEventListener("error", onError);
-    window.addEventListener("unhandledrejection", onRejection);
-    window.addEventListener("offline", onOffline);
-    window.addEventListener("online", onOnline);
-    document.addEventListener("visibilitychange", onVis);
-    window.addEventListener("pagehide", onPageHide);
+      hbTimer = setInterval(() => {
+        sendHeartbeatPing({
+          deviceId: diagDeviceIdRef.current,
+          activeTab,
+          visibilityState: document.visibilityState,
+          status: document.visibilityState === "hidden" ? "background" : navigator.onLine ? "active" : "offline",
+        });
+      }, 90000);
+      window.addEventListener("offline", onOffline);
+      window.addEventListener("online", onOnline);
+      document.addEventListener("visibilitychange", onVis);
+      window.addEventListener("pagehide", onPageHide);
+    }
 
     return () => {
-      clearInterval(hbTimer);
+      if (hbTimer) clearInterval(hbTimer);
       window.removeEventListener("error", onError);
       window.removeEventListener("unhandledrejection", onRejection);
       window.removeEventListener("offline", onOffline);
@@ -1884,7 +1956,7 @@ export default function AdminDashboardPage() {
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("pagehide", onPageHide);
     };
-  }, [isAuthChecked, activeTab]);
+  }, [isAuthChecked, activeTab, studioSettings.diagnosticsHeartbeatEnabled]);
 
   // POS initial render watchdog (detects POS-LOAD-001 if POS fails to mount within 8s)
   useEffect(() => {
@@ -2336,6 +2408,87 @@ export default function AdminDashboardPage() {
     effectiveBranch === "all" ? true : s.branchId === effectiveBranch
   );
 
+  const getWibYmdOffset = (offsetDays = 0) => {
+    const dt = new Date(Date.now() + 7 * 60 * 60 * 1000 + offsetDays * 86400000);
+    return dt.toISOString().slice(0, 10);
+  };
+
+  const parseIndoShortDateToYmd = (dateStr: string): string => {
+    const m = String(dateStr || "").match(/(\d{1,2})\s+(Jan|Feb|Mar|Apr|Mei|Jun|Jul|Agu|Sep|Okt|Nov|Des)\s+(\d{4})/i);
+    if (!m) return "";
+    const months: Record<string, string> = {
+      jan: "01", feb: "02", mar: "03", apr: "04", mei: "05", jun: "06",
+      jul: "07", agu: "08", sep: "09", okt: "10", nov: "11", des: "12",
+    };
+    const mm = months[m[2].toLowerCase()];
+    if (!mm) return "";
+    return `${m[3]}-${mm}-${m[1].padStart(2, "0")}`;
+  };
+
+  const [todayWibYmd, setTodayWibYmd] = useState("");
+  useEffect(() => {
+    setTodayWibYmd(getWibYmdOffset(0));
+  }, []);
+  const pendingKasbonNotifs =
+    user.role === "capster"
+      ? []
+      : filteredKasbon.filter((k) => k.status === "Menunggu");
+  const lateTodayNotifs =
+    user.role === "capster" || !todayWibYmd
+      ? []
+      : attendanceList.filter(
+          (a) =>
+            (effectiveBranch === "all" ? true : a.branchId === effectiveBranch) &&
+            a.status === "Terlambat" &&
+            parseIndoShortDateToYmd(a.date) === todayWibYmd
+        );
+  const pendingBookingNotifs =
+    user.role === "capster"
+      ? []
+      : bookings.filter(
+          (b) =>
+            (effectiveBranch === "all" ? true : b.branchId === effectiveBranch) &&
+            b.status === "Menunggu"
+        );
+  const totalNotifCount =
+    pendingKasbonNotifs.length + lateTodayNotifs.length + pendingBookingNotifs.length;
+
+  useEffect(() => {
+    if (!isAuthChecked || user.role === "capster") return;
+    const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
+    const storageKey = `monokrom_notif_auto_open_${user.id || user.role}`;
+    const checkAndAutoOpen = () => {
+      if (totalNotifCount === 0) return;
+      try {
+        const lastRaw = localStorage.getItem(storageKey);
+        const lastTs = lastRaw ? Number(lastRaw) : 0;
+        if (!lastTs || Date.now() - lastTs >= TWO_HOURS_MS) {
+          setIsNotifOpen(true);
+          localStorage.setItem(storageKey, String(Date.now()));
+        }
+      } catch {
+        setIsNotifOpen(true);
+      }
+    };
+    checkAndAutoOpen();
+    const timer = setInterval(checkAndAutoOpen, 60000);
+    return () => clearInterval(timer);
+  }, [isAuthChecked, user.role, user.id, totalNotifCount]);
+
+  const matchesDateFilter = (
+    ymd: string,
+    mode: "today" | "yesterday" | "7days" | "all" | "custom",
+    customYmd: string
+  ) => {
+    if (mode === "all") return true;
+    if (!ymd) return false;
+    const todayYmd = getWibYmdOffset(0);
+    if (mode === "today") return ymd === todayYmd;
+    if (mode === "yesterday") return ymd === getWibYmdOffset(-1);
+    if (mode === "7days") return ymd >= getWibYmdOffset(-6) && ymd <= todayYmd;
+    return customYmd ? ymd === customYmd : true;
+  };
+
   const filteredAttendance = attendanceList.filter((a) => {
     const matchBranch = effectiveBranch === "all" ? true : a.branchId === effectiveBranch;
     const matchPersonal =
@@ -2343,7 +2496,12 @@ export default function AdminDashboardPage() {
         ? (user.capsterId && a.capsterId.toUpperCase() === user.capsterId.toUpperCase()) ||
           a.capsterName.toLowerCase().includes(user.name.split(" ")[0].toLowerCase())
         : true;
-    return matchBranch && matchPersonal;
+    const matchDate = matchesDateFilter(
+      parseIndoShortDateToYmd(a.date),
+      attDateFilterMode,
+      attSelectedDate
+    );
+    return matchBranch && matchPersonal && matchDate;
   });
 
   const filteredBookings = bookings.filter((b) => {
@@ -2393,6 +2551,10 @@ export default function AdminDashboardPage() {
         ? pm.startsWith("Split")
         : pm === trxPaymentFilter ||
           (pm.startsWith("Split") && pm.includes(trxPaymentFilter));
+    const trxYmd = t.createdAtIso
+      ? new Date(new Date(t.createdAtIso).getTime() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10)
+      : "";
+    const matchDate = matchesDateFilter(trxYmd, trxDateFilterMode, trxSelectedDate);
     const matchSearch =
       !trxSearchQuery ||
       t.invoiceNo.toLowerCase().includes(trxSearchQuery.toLowerCase()) ||
@@ -2400,7 +2562,19 @@ export default function AdminDashboardPage() {
       t.capsterName.toLowerCase().includes(trxSearchQuery.toLowerCase()) ||
       t.items.some((i) => i.name.toLowerCase().includes(trxSearchQuery.toLowerCase()));
 
-    return matchBranch && matchPayment && matchSearch;
+    return matchBranch && matchPayment && matchDate && matchSearch;
+  });
+
+  const filteredExpenses = expenseList.filter((e) => {
+    const matchBranch = effectiveBranch === "all" ? true : e.branchId === effectiveBranch;
+    const matchDate = matchesDateFilter(e.expenseDate, trxDateFilterMode, trxSelectedDate);
+    const q = trxSearchQuery.trim().toLowerCase();
+    const matchSearch =
+      !q ||
+      e.description.toLowerCase().includes(q) ||
+      e.category.toLowerCase().includes(q) ||
+      e.expenseDate.includes(q);
+    return matchBranch && matchDate && matchSearch;
   });
 
   // Financial Summary Metrics (Dynamic & Real-time)
@@ -2559,7 +2733,282 @@ export default function AdminDashboardPage() {
     (sum, t) => sum + getTransactionCommissionBreakdown(t).total,
     0
   );
-  const financeNetProfit = Math.max(0, financeIncome - financeCommission);
+
+  const financeFilteredExpenses = expenseList.filter((e) => {
+    if (effectiveBranch !== "all" && e.branchId !== effectiveBranch) return false;
+    const [ey, em, ed] = String(e.expenseDate || "").split("-").map(Number);
+    if (!ey || !em || !ed) return false;
+    if (financePeriodMode === "daily") {
+      return e.expenseDate === financeSelectedDate;
+    }
+    if (financePeriodMode === "weekly") {
+      const dt = new Date(ey, em - 1, ed, 12, 0, 0);
+      return dt >= financeWeekBounds.monday && dt <= financeWeekBounds.sunday;
+    }
+    return ey === financeSelectedYear && em === financeSelectedMonth;
+  });
+
+  const financeExpense = financeFilteredExpenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+
+  const financeFilteredPayrollPayments = payrollPayments.filter((p) => {
+    if (effectiveBranch !== "all" && p.branchId !== effectiveBranch) return false;
+    if (financePeriodMode === "monthly") {
+      const targetYm = `${financeSelectedYear}-${String(financeSelectedMonth).padStart(2, "0")}`;
+      return p.periodYm === targetYm;
+    }
+    if (!p.paidAtIso) return false;
+    if (financePeriodMode === "daily") {
+      return getLocalYmd(p.paidAtIso) === financeSelectedDate;
+    }
+    const dt = new Date(p.paidAtIso);
+    return dt >= financeWeekBounds.monday && dt <= financeWeekBounds.sunday;
+  });
+  const financePayrollBasePaid = financeFilteredPayrollPayments.reduce(
+    (sum, p) => sum + (Number(p.basePayNet) || 0),
+    0
+  );
+  const financeNetProfit = financeIncome - financeCommission - financeExpense - financePayrollBasePaid;
+
+  const payrollPeriodYm = `${payrollSelectedYear}-${String(payrollSelectedMonth).padStart(2, "0")}`;
+  const payrollPeriodLabel = `${MONTH_NAMES_ID[payrollSelectedMonth - 1]} ${payrollSelectedYear}`;
+
+  const payrollComputedRows = registeredCapsters
+    .filter((c) => {
+      if (user.role === "capster") {
+        return c.id === (user.capsterId || "MKS-01") || c.name.toLowerCase().includes(user.name.split(" ")[0].toLowerCase());
+      }
+      if (effectiveBranch === "all") return true;
+      return c.branchId === effectiveBranch;
+    })
+    .map((c) => {
+      const capFirstName = c.name.split(" ")[0].toLowerCase();
+      const monthTrx = transactions.filter((t) => {
+        if (!t.capsterName.toLowerCase().includes(capFirstName) || t.status !== "Lunas") return false;
+        const ymd = getLocalYmd(t.createdAtIso);
+        return ymd ? ymd.startsWith(payrollPeriodYm) : false;
+      });
+      const capsterOvertimeTrx = monthTrx.filter((t) => t.isOvertime);
+      const capsterOvertimeOmset = capsterOvertimeTrx.reduce((sum, t) => sum + t.totalAmount, 0);
+      const serviceComm =
+        c.serviceCommissionType === "fixed"
+          ? capsterOvertimeTrx.length * (c.serviceCommissionRate || 0)
+          : Math.round(capsterOvertimeOmset * ((c.serviceCommissionRate || 40) / 100));
+
+      const capsterProductItems = monthTrx.flatMap((t) =>
+        (t.items || []).filter((it) => stockList.some((s) => s.name === it.name))
+      );
+      const capsterProductOmset = capsterProductItems.reduce(
+        (sum, it) => sum + (Number(it.price) || 0) * (Number(it.quantity) || 1),
+        0
+      );
+      const capsterProductQty = capsterProductItems.reduce(
+        (sum, it) => sum + (Number(it.quantity) || 1),
+        0
+      );
+      const prodComm =
+        c.productCommissionType === "fixed"
+          ? capsterProductQty * (c.productCommissionRate || 0)
+          : Math.round(capsterProductOmset * ((c.productCommissionRate || 10) / 100));
+
+      const treatmentRules = Array.isArray(c.treatmentCommissions) ? c.treatmentCommissions : [];
+      const treatmentComm = monthTrx.reduce((sum, t) => {
+        const trxTreatSum = (t.items || []).reduce((itemAcc, item) => {
+          const itemLower = item.name.trim().toLowerCase();
+          const rule =
+            treatmentRules.find((r) => r.serviceName.trim().toLowerCase() === itemLower) ||
+            treatmentRules.find(
+              (r) =>
+                itemLower.includes(r.serviceName.trim().toLowerCase()) ||
+                r.serviceName.trim().toLowerCase().includes(itemLower)
+            );
+          if (!rule) return itemAcc;
+          if (rule.type === "fixed") {
+            return itemAcc + (Number(rule.value) || 0) * (Number(item.quantity) || 1);
+          }
+          return (
+            itemAcc +
+            Math.round(((Number(item.price) || 0) * (Number(item.quantity) || 1) * (Number(rule.value) || 0)) / 100)
+          );
+        }, 0);
+        return sum + trxTreatSum;
+      }, 0);
+
+      const totalComm = serviceComm + prodComm + treatmentComm;
+      const approvedKasbon = kasbonList
+        .filter((k) => {
+          if (!k.capsterName.toLowerCase().includes(capFirstName) || k.status !== "Disetujui") return false;
+          const kYmd = parseIndoShortDateToYmd(k.date);
+          return kYmd ? kYmd.startsWith(payrollPeriodYm) : true;
+        })
+        .reduce((sum, k) => sum + k.nominal, 0);
+
+      const presentDatesSet = new Set(
+        attendanceList
+          .filter((a) => a.capsterId.toUpperCase() === c.id.toUpperCase())
+          .map((a) => parseIndoShortDateToYmd(a.date))
+          .filter((ymd) => ymd.startsWith(payrollPeriodYm))
+      );
+      const presentThisMonth = presentDatesSet.size;
+      const wibNowPayroll = new Date(Date.now() + 7 * 60 * 60 * 1000);
+      const currentWibYm = wibNowPayroll.toISOString().slice(0, 7);
+      const elapsedDaysInSelectedMonth =
+        payrollPeriodYm === currentWibYm
+          ? wibNowPayroll.getUTCDate()
+          : payrollPeriodYm < currentWibYm
+          ? new Date(payrollSelectedYear, payrollSelectedMonth, 0).getDate()
+          : 0;
+      const absentDaysThisMonth = Math.max(0, elapsedDaysInSelectedMonth - presentThisMonth);
+      const monthlyLeaveLimit = Math.max(0, studioSettings.monthlyLeaveLimit ?? 4);
+      const absencePenaltyPerDay = Math.max(0, studioSettings.absencePenaltyPerDay ?? 50000);
+      const remainingLeaveDays = Math.max(0, monthlyLeaveLimit - absentDaysThisMonth);
+      const excessLeaveDays = Math.max(0, absentDaysThisMonth - monthlyLeaveLimit);
+      const absenceDeduction = excessLeaveDays * absencePenaltyPerDay;
+
+      const totalBasePay = c.baseMonthlyPay || 0;
+      const baseDaily = Math.round(totalBasePay / 26);
+      const basePayNet = Math.max(0, totalBasePay - absenceDeduction);
+      const takeHomePay = Math.max(0, basePayNet + totalComm - approvedKasbon);
+      const paidRecord = payrollPayments.find(
+        (p) => p.capsterId.toUpperCase() === c.id.toUpperCase() && p.periodYm === payrollPeriodYm
+      );
+
+      return {
+        capster: c,
+        daysPresent: presentThisMonth,
+        absentDaysThisMonth,
+        remainingLeaveDays,
+        excessLeaveDays,
+        monthlyLeaveLimit,
+        absenceDeduction,
+        totalBasePay,
+        baseDaily,
+        basePayNet,
+        serviceComm,
+        treatmentComm,
+        prodComm,
+        totalComm,
+        approvedKasbon,
+        takeHomePay,
+        paidRecord,
+      };
+    });
+
+  const handleMarkPayrollPaid = (row: (typeof payrollComputedRows)[number]) => {
+    setConfirmModal({
+      title: "Konfirmasi Pembayaran Gaji",
+      message: `Tandai gaji ${row.capster.name} untuk periode ${payrollPeriodLabel} sebesar Rp ${row.takeHomePay.toLocaleString("id-ID")} sebagai SUDAH DIBAYAR? Gaji pokok Rp ${row.basePayNet.toLocaleString("id-ID")} akan tercatat di Laporan Keuangan.`,
+      onConfirm: async () => {
+        setConfirmModal(null);
+        setIsPayingCapsterId(row.capster.id);
+        try {
+          const res = await fetch("/api/payroll-payments", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              capsterId: row.capster.id,
+              periodYm: payrollPeriodYm,
+              basePayNet: row.basePayNet,
+              commissionTotal: row.totalComm,
+              totalPaid: row.takeHomePay,
+            }),
+          });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok || !json.ok) {
+            showToast(json.error || "Gagal menandai gaji sudah dibayar.", "error");
+            return;
+          }
+          setPayrollPayments((prev) => [
+            json.payment as PayrollPaymentItem,
+            ...prev.filter(
+              (p) => !(p.capsterId.toUpperCase() === row.capster.id.toUpperCase() && p.periodYm === payrollPeriodYm)
+            ),
+          ]);
+          showToast(`Gaji ${row.capster.name} (${payrollPeriodLabel}) ditandai Sudah Dibayar!`);
+        } catch {
+          showToast("Koneksi gagal saat menyimpan pembayaran gaji.", "error");
+        } finally {
+          setIsPayingCapsterId(null);
+        }
+      },
+    });
+  };
+
+  const handleAddExpense = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    if (isSavingExpense) return;
+    const desc = expenseForm.description.trim();
+    const amt = Math.round(Number(expenseForm.amount) || 0);
+    if (desc.length < 2) {
+      showToast("Keterangan pengeluaran wajib diisi.", "error");
+      return;
+    }
+    if (amt < 100) {
+      showToast("Nominal pengeluaran minimal Rp 100.", "error");
+      return;
+    }
+    const targetBranch: "cabang1" | "cabang2" =
+      user.role === "branch_admin"
+        ? user.branch === "cabang2"
+          ? "cabang2"
+          : "cabang1"
+        : selectedBranch === "cabang2"
+        ? "cabang2"
+        : selectedBranch === "cabang1"
+        ? "cabang1"
+        : expenseForm.branchId;
+
+    setIsSavingExpense(true);
+    try {
+      const res = await fetch("/api/expenses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          branchId: targetBranch,
+          category: expenseForm.category,
+          description: desc,
+          amount: amt,
+          expenseDate: expenseForm.expenseDate || financeSelectedDate,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) {
+        showToast(json.error || "Gagal mencatat pengeluaran.", "error");
+        return;
+      }
+      setExpenseList((prev) => [json.expense as ExpenseItem, ...prev]);
+      setExpenseForm((prev) => ({ ...prev, description: "", amount: 0 }));
+      setIsAddExpenseModalOpen(false);
+      showToast("Pengeluaran operasional berhasil dicatat!");
+    } catch {
+      showToast("Koneksi gagal saat menyimpan pengeluaran.", "error");
+    } finally {
+      setIsSavingExpense(false);
+    }
+  };
+
+  const handleDeleteExpense = (exp: ExpenseItem) => {
+    setConfirmModal({
+      title: "Yakin Hapus Pengeluaran?",
+      message: `Catatan pengeluaran "${exp.description}" sebesar Rp ${exp.amount.toLocaleString("id-ID")} (${exp.expenseDate}) akan dihapus permanen dan Laba Bersih akan disesuaikan kembali.`,
+      onConfirm: async () => {
+        setConfirmModal(null);
+        try {
+          const res = await fetch(`/api/expenses?id=${encodeURIComponent(exp.id)}`, {
+            method: "DELETE",
+          });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok || !json.ok) {
+            showToast(json.error || "Gagal menghapus pengeluaran.", "error");
+            return;
+          }
+          setExpenseList((prev) => prev.filter((e) => e.id !== exp.id));
+          showToast("Pengeluaran berhasil dihapus.");
+        } catch {
+          showToast("Koneksi gagal saat menghapus pengeluaran.", "error");
+        }
+      },
+    });
+  };
 
   const financePeriodLabel =
     financePeriodMode === "daily"
@@ -3536,8 +3985,160 @@ export default function AdminDashboardPage() {
             </div>
           </div>
 
-          {/* User Profile Badge */}
-          <div className="flex items-center gap-3">
+          {/* Notification Bell & User Profile Badge */}
+          <div className="flex items-center gap-3 relative">
+            {user.role !== "capster" && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setIsNotifOpen((prev) => !prev)}
+                  title="Notifikasi Operasional"
+                  className="relative w-9 h-9 rounded-xl bg-white hover:bg-neutral-100 text-neutral-950 flex items-center justify-center border-2 border-neutral-950 shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer transition-all"
+                >
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"
+                    />
+                  </svg>
+                  {totalNotifCount > 0 && (
+                    <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center border border-neutral-950">
+                      {totalNotifCount > 99 ? "99+" : totalNotifCount}
+                    </span>
+                  )}
+                </button>
+
+                {isNotifOpen && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-40"
+                      onClick={() => setIsNotifOpen(false)}
+                    />
+                    <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-xl border-2 border-neutral-950 shadow-[5px_5px_0px_#0a0a0a] z-50 overflow-hidden">
+                      <div className="px-4 py-3 bg-neutral-950 text-white flex items-center justify-between">
+                        <div>
+                          <h4 className="text-xs font-bold uppercase tracking-wider">
+                            Pusat Notifikasi ({totalNotifCount})
+                          </h4>
+                          <p className="text-[10px] text-neutral-400">
+                            Booking, Kasbon &amp; Keterlambatan Capster
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setIsNotifOpen(false)}
+                          className="text-neutral-300 hover:text-white text-sm font-bold w-6 h-6 flex items-center justify-center rounded cursor-pointer"
+                        >
+                          ×
+                        </button>
+                      </div>
+
+                      <div className="max-h-96 overflow-y-auto divide-y divide-neutral-200">
+                        {totalNotifCount === 0 ? (
+                          <div className="p-6 text-center text-xs text-neutral-500">
+                            Semua aman! Tidak ada booking menunggu, kasbon pending, atau keterlambatan hari ini.
+                          </div>
+                        ) : (
+                          <>
+                            {pendingBookingNotifs.map((b) => (
+                              <button
+                                key={`notif-bk-${b.id}`}
+                                type="button"
+                                onClick={() => {
+                                  setActiveTab("bookings");
+                                  setIsNotifOpen(false);
+                                }}
+                                className="w-full text-left px-4 py-3 hover:bg-amber-50 transition-colors flex items-start gap-2.5 cursor-pointer"
+                              >
+                                <span className="mt-1 w-2 h-2 rounded-full bg-amber-500 flex-shrink-0" />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700">
+                                      Booking Baru
+                                    </span>
+                                    <span className="text-[10px] text-neutral-400">
+                                      {b.branchId === "cabang1" ? "Studio 1" : "Studio 2"}
+                                    </span>
+                                  </div>
+                                  <p className="text-xs font-bold text-neutral-900 truncate">
+                                    {b.customerName} — {b.serviceName}
+                                  </p>
+                                  <p className="text-[11px] text-neutral-500">
+                                    Jadwal: {b.bookingDate} • {b.bookingTime} WIB
+                                  </p>
+                                </div>
+                              </button>
+                            ))}
+
+                            {pendingKasbonNotifs.map((k) => (
+                              <button
+                                key={`notif-kb-${k.id}`}
+                                type="button"
+                                onClick={() => {
+                                  setActiveTab("kasbon");
+                                  setIsNotifOpen(false);
+                                }}
+                                className="w-full text-left px-4 py-3 hover:bg-blue-50 transition-colors flex items-start gap-2.5 cursor-pointer"
+                              >
+                                <span className="mt-1 w-2 h-2 rounded-full bg-blue-600 flex-shrink-0" />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700">
+                                      Pengajuan Kasbon
+                                    </span>
+                                    <span className="text-[10px] text-neutral-400">
+                                      {k.branchId === "cabang1" ? "Studio 1" : "Studio 2"}
+                                    </span>
+                                  </div>
+                                  <p className="text-xs font-bold text-neutral-900 truncate">
+                                    {k.capsterName} — Rp {k.nominal.toLocaleString("id-ID")}
+                                  </p>
+                                  <p className="text-[11px] text-neutral-500 truncate">
+                                    {k.reason} ({k.date})
+                                  </p>
+                                </div>
+                              </button>
+                            ))}
+
+                            {lateTodayNotifs.map((a) => (
+                              <button
+                                key={`notif-att-${a.id}`}
+                                type="button"
+                                onClick={() => {
+                                  setActiveTab("attendance");
+                                  setIsNotifOpen(false);
+                                }}
+                                className="w-full text-left px-4 py-3 hover:bg-rose-50 transition-colors flex items-start gap-2.5 cursor-pointer"
+                              >
+                                <span className="mt-1 w-2 h-2 rounded-full bg-rose-600 flex-shrink-0" />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-rose-700">
+                                      Capster Terlambat
+                                    </span>
+                                    <span className="text-[10px] text-neutral-400">
+                                      {a.branchId === "cabang1" ? "Studio 1" : "Studio 2"}
+                                    </span>
+                                  </div>
+                                  <p className="text-xs font-bold text-neutral-900 truncate">
+                                    {a.capsterName} ({a.capsterId})
+                                  </p>
+                                  <p className="text-[11px] text-neutral-500">
+                                    Masuk pukul {a.clockIn} WIB ({a.date})
+                                  </p>
+                                </div>
+                              </button>
+                            ))}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
             <div className="text-right hidden sm:block">
               <span className="text-xs font-bold block text-neutral-900 leading-tight">
                 {user.name}
@@ -4861,13 +5462,20 @@ export default function AdminDashboardPage() {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => setActiveTab("pos")}
                     className="px-3.5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all flex items-center gap-2 shadow-[3px_3px_0px_#0a0a0a] cursor-pointer"
                   >
                     <span>+ Transaksi Baru (POS)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsAddExpenseModalOpen(true)}
+                    className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[3px_3px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all flex items-center gap-2 cursor-pointer"
+                  >
+                    <span>+ Catatan Pengeluaran</span>
                   </button>
                   <button
                     type="button"
@@ -4902,7 +5510,7 @@ export default function AdminDashboardPage() {
               </div>
 
               {/* KPI Cards for Transactions */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                 <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TOTAL TRANSAKSI
@@ -4954,6 +5562,18 @@ export default function AdminDashboardPage() {
                       .toLocaleString("id-ID")}
                   </span>
                 </div>
+
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
+                    TOTAL PENGELUARAN
+                  </span>
+                  <div className="text-2xl font-bold text-rose-600 mt-2 font-serif">
+                    {filteredExpenses.length} Catatan
+                  </div>
+                  <span className="text-xs text-rose-700 font-semibold mt-1 block">
+                    Rp {filteredExpenses.reduce((s, e) => s + e.amount, 0).toLocaleString("id-ID")}
+                  </span>
+                </div>
               </div>
 
               {/* Filter & Search Bar */}
@@ -4986,14 +5606,16 @@ export default function AdminDashboardPage() {
                     <span className="text-[10px] uppercase font-bold text-neutral-400 mr-1 flex-shrink-0">
                       Metode:
                     </span>
-                    {(["all", "QRIS", "Tunai", "Transfer", "Split"] as const).map((m) => (
+                    {(["all", "QRIS", "Tunai", "Transfer", "Split", "Pengeluaran"] as const).map((m) => (
                       <button
                         key={m}
                         type="button"
                         onClick={() => setTrxPaymentFilter(m)}
                         className={`px-3 py-1.5 rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer flex-shrink-0 ${
                           trxPaymentFilter === m
-                            ? "bg-neutral-900 text-white shadow-[3px_3px_0px_#0a0a0a]"
+                            ? m === "Pengeluaran"
+                              ? "bg-rose-600 text-white shadow-[3px_3px_0px_#0a0a0a]"
+                              : "bg-neutral-900 text-white shadow-[3px_3px_0px_#0a0a0a]"
                             : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
                         }`}
                       >
@@ -5001,6 +5623,49 @@ export default function AdminDashboardPage() {
                       </button>
                     ))}
                   </div>
+                </div>
+
+                {/* Date Filter Pills + Custom Date Picker */}
+                <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-neutral-100 text-xs">
+                  <span className="text-[10px] uppercase font-bold text-neutral-400 mr-1">
+                    Tanggal:
+                  </span>
+                  {(
+                    [
+                      { id: "today", label: "Hari Ini" },
+                      { id: "yesterday", label: "Kemarin" },
+                      { id: "7days", label: "7 Hari" },
+                      { id: "all", label: "Semua" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setTrxDateFilterMode(opt.id)}
+                      className={`px-2.5 py-1 rounded-xl border-2 border-neutral-950 text-[11px] font-bold transition-all cursor-pointer ${
+                        trxDateFilterMode === opt.id
+                          ? "bg-neutral-950 text-white"
+                          : "bg-neutral-100 text-neutral-700 hover:bg-neutral-200"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                  <input
+                    type="date"
+                    value={trxSelectedDate}
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        setTrxSelectedDate(e.target.value);
+                        setTrxDateFilterMode("custom");
+                      }
+                    }}
+                    className={`px-2.5 py-1 rounded-xl border-2 text-[11px] font-bold cursor-pointer ${
+                      trxDateFilterMode === "custom"
+                        ? "border-neutral-950 bg-amber-100 text-neutral-950"
+                        : "border-neutral-300 bg-white text-neutral-700"
+                    }`}
+                  />
                 </div>
 
                 {/* Super Admin Quick Branch Filter Pills in Table */}
@@ -5047,6 +5712,7 @@ export default function AdminDashboardPage() {
               </div>
 
               {/* Transactions Data Table */}
+              {trxPaymentFilter !== "Pengeluaran" && (
               <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
                 <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
                   <div>
@@ -5160,6 +5826,79 @@ export default function AdminDashboardPage() {
                   </table>
                 </div>
               </div>
+              )}
+
+              {/* Expenses Table inside Riwayat Transaksi */}
+              {(trxPaymentFilter === "all" || trxPaymentFilter === "Pengeluaran") && (
+              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
+                  <div>
+                    <h4 className="font-serif text-sm font-bold text-neutral-900">
+                      Catatan Pengeluaran Operasional
+                    </h4>
+                    <span className="text-[11px] text-neutral-500">
+                      Menampilkan {filteredExpenses.length} catatan pengeluaran (otomatis mengurangi Laba Bersih di Laporan Keuangan)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsAddExpenseModalOpen(true)}
+                    className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] cursor-pointer"
+                  >
+                    + Catatan Pengeluaran
+                  </button>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-neutral-950 text-white text-[10px] uppercase font-bold">
+                      <tr>
+                        <th className="p-3.5">Tanggal</th>
+                        <th className="p-3.5">Cabang</th>
+                        <th className="p-3.5">Kategori</th>
+                        <th className="p-3.5">Keterangan</th>
+                        <th className="p-3.5 text-right">Nominal</th>
+                        <th className="p-3.5 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-neutral-200">
+                      {filteredExpenses.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="p-6 text-center text-neutral-400">
+                            Belum ada catatan pengeluaran. Klik tombol &ldquo;+ Catatan Pengeluaran&rdquo; untuk menambah.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredExpenses.map((exp) => (
+                          <tr key={exp.id}>
+                            <td className="p-3.5 font-mono whitespace-nowrap">{exp.expenseDate}</td>
+                            <td className="p-3.5 whitespace-nowrap">{exp.branchId === "cabang1" ? "Syeh Quro" : "Telukjambe"}</td>
+                            <td className="p-3.5">
+                              <span className="px-2 py-0.5 bg-neutral-100 border border-neutral-300 rounded-xl text-[10px] font-bold">
+                                {exp.category}
+                              </span>
+                            </td>
+                            <td className="p-3.5 font-medium text-neutral-900">{exp.description}</td>
+                            <td className="p-3.5 text-right font-bold text-rose-600 whitespace-nowrap">
+                              -Rp {exp.amount.toLocaleString("id-ID")}
+                            </td>
+                            <td className="p-3.5 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteExpense(exp)}
+                                className="px-3 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border-2 border-neutral-950 rounded-xl text-[11px] font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer"
+                              >
+                                Hapus
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              )}
             </div>
           )}
 
@@ -5259,7 +5998,7 @@ export default function AdminDashboardPage() {
               </div>
 
               {/* Financial KPI Summary */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TOTAL PENDAPATAN KOTOR ({financePeriodMode === "daily" ? "HARIAN" : financePeriodMode === "weekly" ? "MINGGUAN" : "BULANAN"})
@@ -5284,12 +6023,24 @@ export default function AdminDashboardPage() {
 
                 <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
+                    PENGELUARAN &amp; GAJI DIBAYAR
+                  </span>
+                  <div className="text-2xl font-bold text-rose-600 mt-2 font-serif">
+                    Rp {(financeExpense + financePayrollBasePaid).toLocaleString("id-ID")}
+                  </div>
+                  <span className="text-xs text-neutral-500 mt-1 block">
+                    Ops Rp {financeExpense.toLocaleString("id-ID")} • Gaji Pokok Rp {financePayrollBasePaid.toLocaleString("id-ID")}
+                  </span>
+                </div>
+
+                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     ESTIMASI LABA BERSIH STUDIO
                   </span>
-                  <div className="text-2xl font-bold text-emerald-600 mt-2 font-serif">
-                    Rp {financeNetProfit.toLocaleString("id-ID")}
+                  <div className={`text-2xl font-bold mt-2 font-serif ${financeNetProfit >= 0 ? "text-emerald-600" : "text-rose-600"}`}>
+                    {financeNetProfit < 0 ? "-" : ""}Rp {Math.abs(financeNetProfit).toLocaleString("id-ID")}
                   </div>
-                  <span className="text-xs text-neutral-500 mt-1 block">Pendapatan kotor dikurangi komisi capster</span>
+                  <span className="text-xs text-neutral-500 mt-1 block">Pendapatan - komisi - gaji pokok - pengeluaran</span>
                 </div>
               </div>
 
@@ -5788,9 +6539,44 @@ export default function AdminDashboardPage() {
                       Data kehadiran real-time dilengkapi bukti foto live camera dan status ketepatan waktu.
                     </p>
                   </div>
-                  <span className="text-xs text-neutral-500 font-medium">
-                    {new Date().toLocaleDateString("id-ID", { dateStyle: "long" })}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    {(
+                      [
+                        { id: "today", label: "Hari Ini" },
+                        { id: "yesterday", label: "Kemarin" },
+                        { id: "7days", label: "7 Hari" },
+                        { id: "all", label: "Semua" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setAttDateFilterMode(opt.id)}
+                        className={`px-2.5 py-1 rounded-xl border-2 border-neutral-950 text-[11px] font-bold transition-all cursor-pointer ${
+                          attDateFilterMode === opt.id
+                            ? "bg-neutral-950 text-white"
+                            : "bg-neutral-100 text-neutral-700 hover:bg-neutral-200"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                    <input
+                      type="date"
+                      value={attSelectedDate}
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          setAttSelectedDate(e.target.value);
+                          setAttDateFilterMode("custom");
+                        }
+                      }}
+                      className={`px-2.5 py-1 rounded-xl border-2 text-[11px] font-bold cursor-pointer ${
+                        attDateFilterMode === "custom"
+                          ? "border-neutral-950 bg-amber-100 text-neutral-950"
+                          : "border-neutral-300 bg-white text-neutral-700"
+                      }`}
+                    />
+                  </div>
                 </div>
 
                 <div className="overflow-x-auto">
@@ -5809,7 +6595,14 @@ export default function AdminDashboardPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y-2 divide-neutral-200 text-neutral-700">
-                      {filteredAttendance.map((att) => (
+                      {filteredAttendance.length === 0 ? (
+                        <tr>
+                          <td colSpan={9} className="p-8 text-center text-xs text-neutral-400">
+                            Belum ada data presensi pada tanggal yang dipilih.
+                          </td>
+                        </tr>
+                      ) : (
+                      filteredAttendance.map((att) => (
                         <tr key={att.id} className="hover:bg-neutral-50/70 transition-colors">
                           <td className="p-3.5">
                             {att.photoUrl ? (
@@ -5886,7 +6679,8 @@ export default function AdminDashboardPage() {
                             </span>
                           </td>
                         </tr>
-                      ))}
+                      ))
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -6144,11 +6938,33 @@ export default function AdminDashboardPage() {
                     </span>
                   </div>
                   <p className="text-xs text-neutral-500 mt-1">
-                    Formula Take Home Pay = Gaji Pokok Bulanan + Komisi Lembur Jasa (Khusus Transaksi di Luar Jam Kerja / Lewat 21:00 WIB) + Insentif Produk (10%) - Potongan Kasbon Disetujui.
+                    Periode: <strong>{payrollPeriodLabel}</strong> • Take Home Pay = Gaji Pokok + Komisi Lembur, Treatment &amp; Produk - Potongan Kasbon &amp; Kelebihan Libur.
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={payrollSelectedMonth}
+                    onChange={(e) => setPayrollSelectedMonth(Number(e.target.value))}
+                    className="px-3 py-2 bg-neutral-50 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-950 cursor-pointer"
+                  >
+                    {MONTH_NAMES_ID.map((name, idx) => (
+                      <option key={name} value={idx + 1}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={payrollSelectedYear}
+                    onChange={(e) => setPayrollSelectedYear(Number(e.target.value))}
+                    className="px-3 py-2 bg-neutral-50 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-950 cursor-pointer"
+                  >
+                    {financeAvailableYears.map((yr) => (
+                      <option key={yr} value={yr}>
+                        {yr}
+                      </option>
+                    ))}
+                  </select>
                   <button
                     type="button"
                     onClick={() => setIsPayrollRecapOpen(true)}
@@ -6161,65 +6977,9 @@ export default function AdminDashboardPage() {
 
               {/* Payroll Cards / Tables */}
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {registeredCapsters
-                  .filter((c) => {
-                    if (user.role === "capster") {
-                      return c.id === (user.capsterId || "MKS-01") || c.name.toLowerCase().includes(user.name.split(" ")[0].toLowerCase());
-                    }
-                    if (effectiveBranch === "all") return true;
-                    return c.branchId === effectiveBranch;
-                  })
-                  .map((c) => {
-                    // Default values
-                    const daysPresent =
-                      attendanceCounts[c.id] ??
-                      attendanceList.filter((a) => a.capsterId === c.id).length;
-                    const totalBasePay = c.baseMonthlyPay || 0;
-                    const baseDaily = Math.round(totalBasePay / 26);
-                    const capsterOvertimeTrx = transactions
-                      .filter((t) => t.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && t.status === "Lunas" && t.isOvertime);
-                    const capsterOvertimeOmset = capsterOvertimeTrx.reduce((sum, t) => sum + t.totalAmount, 0);
-                    const serviceComm =
-                      c.serviceCommissionType === "fixed"
-                        ? capsterOvertimeTrx.length * (c.serviceCommissionRate || 0)
-                        : Math.round(capsterOvertimeOmset * ((c.serviceCommissionRate || 40) / 100));
-                    const capsterProductItems = transactions
-                      .filter((t) => t.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && t.status === "Lunas")
-                      .flatMap((t) => (t.items || []).filter((it) => stockList.some((s) => s.name === it.name)));
-                    const capsterProductOmset = capsterProductItems.reduce((sum, it) => sum + (Number(it.price) || 0) * (Number(it.quantity) || 1), 0);
-                    const capsterProductQty = capsterProductItems.reduce((sum, it) => sum + (Number(it.quantity) || 1), 0);
-                    const prodComm =
-                      c.productCommissionType === "fixed"
-                        ? capsterProductQty * (c.productCommissionRate || 0)
-                        : Math.round(capsterProductOmset * ((c.productCommissionRate || 10) / 100));
-                    const treatmentRules = Array.isArray(c.treatmentCommissions) ? c.treatmentCommissions : [];
-                    const treatmentComm = transactions
-                      .filter((t) => t.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && t.status === "Lunas")
-                      .reduce((sum, t) => {
-                        const trxTreatSum = (t.items || []).reduce((itemAcc, item) => {
-                          const itemLower = item.name.trim().toLowerCase();
-                          const rule =
-                            treatmentRules.find((r) => r.serviceName.trim().toLowerCase() === itemLower) ||
-                            treatmentRules.find(
-                              (r) =>
-                                itemLower.includes(r.serviceName.trim().toLowerCase()) ||
-                                r.serviceName.trim().toLowerCase().includes(itemLower)
-                            );
-                          if (!rule) return itemAcc;
-                          if (rule.type === "fixed") {
-                            return itemAcc + (Number(rule.value) || 0) * (Number(item.quantity) || 1);
-                          }
-                          return itemAcc + Math.round(((Number(item.price) || 0) * (Number(item.quantity) || 1) * (Number(rule.value) || 0)) / 100);
-                        }, 0);
-                        return sum + trxTreatSum;
-                      }, 0);
-                    const totalComm = serviceComm + prodComm + treatmentComm;
-                    const approvedKasbon = kasbonList
-                      .filter(k => k.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && k.status === "Disetujui")
-                      .reduce((sum, k) => sum + k.nominal, 0);
-                    const takeHomePay = totalBasePay + totalComm - approvedKasbon;
-
-                    return (
+                {payrollComputedRows.map((row) => {
+                  const c = row.capster;
+                  return (
                       <div key={c.id} className="bg-white rounded-xl border-2 border-neutral-950 p-5 shadow-[3px_3px_0px_#0a0a0a] flex flex-col justify-between">
                         <div>
                           <div className="flex items-start justify-between">
@@ -6228,80 +6988,113 @@ export default function AdminDashboardPage() {
                               <h4 className="font-bold text-base text-neutral-900 font-serif">{c.name}</h4>
                               <p className="text-[11px] text-neutral-500">{c.role} • {c.branchName}</p>
                             </div>
-                            <span className="px-2 py-0.5 rounded-xl text-[10px] font-bold bg-neutral-100 text-neutral-700">
-                              {new Date().toLocaleDateString("id-ID", {
-                                timeZone: "Asia/Jakarta",
-                                month: "short",
-                                year: "numeric",
-                              })}
-                            </span>
+                            <div className="text-right space-y-1">
+                              <span className="px-2 py-0.5 rounded-xl text-[10px] font-bold bg-neutral-100 text-neutral-700 block">
+                                {payrollPeriodLabel}
+                              </span>
+                              {row.paidRecord && (
+                                <span className="px-2 py-0.5 rounded-xl text-[10px] font-bold bg-emerald-100 text-emerald-800 block">
+                                  Sudah Dibayar
+                                </span>
+                              )}
+                            </div>
                           </div>
 
                           <div className="mt-4 pt-3 border-t border-neutral-100 space-y-2 text-xs">
                             <div className="flex justify-between text-neutral-600">
-                              <span>Gaji Pokok Bulanan ({daysPresent} hari hadir):</span>
-                              <span className="font-medium">Rp {totalBasePay.toLocaleString("id-ID")}</span>
+                              <span>Gaji Pokok Bulanan ({row.daysPresent} hari hadir):</span>
+                              <span className="font-medium">Rp {row.totalBasePay.toLocaleString("id-ID")}</span>
                             </div>
                             <div className="flex justify-between text-neutral-600">
                               <span>Komisi Lembur Jasa (Luar Jam Kerja):</span>
-                              <span className="font-medium text-amber-700">Rp {serviceComm.toLocaleString("id-ID")}</span>
+                              <span className="font-medium text-amber-700">Rp {row.serviceComm.toLocaleString("id-ID")}</span>
                             </div>
                             <div className="flex justify-between text-neutral-600">
                               <span>Komisi Treatment (Per Kepala &amp; %):</span>
-                              <span className="font-medium text-emerald-700">Rp {treatmentComm.toLocaleString("id-ID")}</span>
+                              <span className="font-medium text-emerald-700">Rp {row.treatmentComm.toLocaleString("id-ID")}</span>
                             </div>
                             <div className="flex justify-between text-neutral-600">
                               <span>Insentif Penjualan Produk:</span>
-                              <span className="font-medium text-emerald-700">Rp {prodComm.toLocaleString("id-ID")}</span>
+                              <span className="font-medium text-emerald-700">Rp {row.prodComm.toLocaleString("id-ID")}</span>
                             </div>
-                            {approvedKasbon > 0 && (
+                            {row.approvedKasbon > 0 && (
                               <div className="flex justify-between text-rose-600 font-medium">
                                 <span>Potongan Kasbon Terbayar:</span>
-                                <span>-Rp {approvedKasbon.toLocaleString("id-ID")}</span>
+                                <span>-Rp {row.approvedKasbon.toLocaleString("id-ID")}</span>
+                              </div>
+                            )}
+                            <div className="flex justify-between text-neutral-600 pt-1 border-t border-dashed border-neutral-200">
+                              <span>Sisa Jatah Libur Bulan Ini ({row.absentDaysThisMonth}x tidak absen):</span>
+                              <span className={`font-bold ${row.remainingLeaveDays === 0 ? "text-rose-600" : "text-neutral-900"}`}>
+                                {row.remainingLeaveDays} / {row.monthlyLeaveLimit} hari
+                              </span>
+                            </div>
+                            {row.absenceDeduction > 0 && (
+                              <div className="flex justify-between text-rose-600 font-medium">
+                                <span>Potongan Kelebihan Libur ({row.excessLeaveDays} hari):</span>
+                                <span>-Rp {row.absenceDeduction.toLocaleString("id-ID")}</span>
                               </div>
                             )}
                           </div>
                         </div>
 
-                        <div className="mt-4 pt-3 border-t border-neutral-200">
+                        <div className="mt-4 pt-3 border-t border-neutral-200 space-y-2.5">
                           <div className="flex items-center justify-between">
                             <div>
                               <span className="text-[10px] uppercase font-bold text-neutral-400 block">TAKE HOME PAY</span>
                               <span className="text-lg font-bold font-serif text-neutral-950">
-                                Rp {takeHomePay.toLocaleString("id-ID")}
+                                Rp {row.takeHomePay.toLocaleString("id-ID")}
                               </span>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedPayrollSlip({
-                                  capsterId: c.id,
-                                  capsterName: c.name,
-                                  branchName: c.branchName,
-                                  position: c.role,
-                                  attendanceDays: daysPresent,
-                                  basePayPerDay: baseDaily,
-                                  basePayTotal: totalBasePay,
-                                  serviceCount: 42,
-                                  serviceOmset: serviceComm / 0.4,
-                                  serviceCommission: serviceComm,
-                                  productCount: 8,
-                                  productOmset: prodComm / 0.1,
-                                  productCommission: prodComm,
-                                  treatmentCommission: treatmentComm,
-                                  totalCommission: totalComm,
-                                  kasbonDeduction: approvedKasbon,
-                                });
-                              }}
-                              className="px-3 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-xs font-bold transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer"
-                            >
-                              Lihat Slip Resmi
-                            </button>
+                            <div className="flex items-center gap-1.5">
+                              {user.role !== "capster" && !row.paidRecord && (
+                                <button
+                                  type="button"
+                                  disabled={isPayingCapsterId === c.id}
+                                  onClick={() => handleMarkPayrollPaid(row)}
+                                  className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl border-2 border-neutral-950 text-[11px] font-bold shadow-[2px_2px_0px_#0a0a0a] cursor-pointer disabled:opacity-50"
+                                >
+                                  {isPayingCapsterId === c.id ? "..." : "Sudah Bayar"}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedPayrollSlip({
+                                    capsterId: c.id,
+                                    capsterName: c.name,
+                                    branchName: c.branchName,
+                                    position: c.role,
+                                    periodLabel: payrollPeriodLabel,
+                                    isPaid: Boolean(row.paidRecord),
+                                    attendanceDays: row.daysPresent,
+                                    basePayPerDay: row.baseDaily,
+                                    basePayTotal: row.totalBasePay,
+                                    serviceCount: 0,
+                                    serviceOmset: 0,
+                                    serviceCommission: row.serviceComm,
+                                    productCount: 0,
+                                    productOmset: 0,
+                                    productCommission: row.prodComm,
+                                    treatmentCommission: row.treatmentComm,
+                                    totalCommission: row.totalComm,
+                                    kasbonDeduction: row.approvedKasbon,
+                                    absenceDeduction: row.absenceDeduction,
+                                    excessLeaveDays: row.excessLeaveDays,
+                                    remainingLeaveDays: row.remainingLeaveDays,
+                                    monthlyLeaveLimit: row.monthlyLeaveLimit,
+                                  });
+                                }}
+                                className="px-3 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-xs font-bold transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer"
+                              >
+                                Lihat Slip
+                              </button>
+                            </div>
                           </div>
                         </div>
                       </div>
-                    );
-                  })}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -6599,6 +7392,54 @@ export default function AdminDashboardPage() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div className="p-4 bg-neutral-50 border-2 border-neutral-950 rounded-xl">
                         <label className="block text-[11px] uppercase tracking-wider font-bold text-neutral-800 mb-1.5">
+                          Jatah Libur / Izin per Bulan (Hari)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={31}
+                          value={studioSettings.monthlyLeaveLimit}
+                          onChange={(e) =>
+                            setStudioSettings((prev) => ({
+                              ...prev,
+                              monthlyLeaveLimit: Math.max(0, Math.min(31, Number(e.target.value) || 0)),
+                            }))
+                          }
+                          required
+                          className="w-full px-3.5 py-2.5 bg-white border-2 border-neutral-950 rounded-xl text-sm font-mono font-bold text-neutral-950 focus:outline-none"
+                        />
+                        <p className="text-[11px] text-neutral-500 mt-2">
+                          Batas hari tidak absen dalam 1 bulan tanpa potongan gaji (default: 4 hari).
+                        </p>
+                      </div>
+
+                      <div className="p-4 bg-neutral-50 border-2 border-neutral-950 rounded-xl">
+                        <label className="block text-[11px] uppercase tracking-wider font-bold text-neutral-800 mb-1.5">
+                          Potongan Gaji Kelebihan Libur (Rp / Hari)
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={formatRibuan(studioSettings.absencePenaltyPerDay)}
+                          onChange={(e) =>
+                            setStudioSettings((prev) => ({
+                              ...prev,
+                              absencePenaltyPerDay: parseRibuan(e.target.value),
+                            }))
+                          }
+                          placeholder="50.000"
+                          required
+                          className="w-full px-3.5 py-2.5 bg-white border-2 border-neutral-950 rounded-xl text-sm font-mono font-bold text-neutral-950 focus:outline-none"
+                        />
+                        <p className="text-[11px] text-neutral-500 mt-2">
+                          Setiap hari tidak absen di atas <strong className="text-neutral-900">{studioSettings.monthlyLeaveLimit} hari</strong> memotong gaji sebesar <strong className="text-rose-600">Rp {studioSettings.absencePenaltyPerDay.toLocaleString("id-ID")}</strong>/hari.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="p-4 bg-neutral-50 border-2 border-neutral-950 rounded-xl">
+                        <label className="block text-[11px] uppercase tracking-wider font-bold text-neutral-800 mb-1.5">
                           No. WhatsApp Studio 1 (Syeh Quro)
                         </label>
                         <input
@@ -6645,7 +7486,7 @@ export default function AdminDashboardPage() {
                       Ringkasan Aturan Aktif
                     </div>
                     <div>
-                      Jam Operasional Normal: <span className="font-mono font-bold">{studioSettings.attendanceStartTime} - {studioSettings.attendanceEndTime} WIB</span> • Loyalty: <span className="font-mono font-bold">Cukur {studioSettings.loyaltyTargetCuts}x Gratis 1x</span> • Maks. Kasbon: <span className="font-mono font-bold">Rp {studioSettings.maxKasbonAmount.toLocaleString("id-ID")}</span>
+                      Jam Operasional Normal: <span className="font-mono font-bold">{studioSettings.attendanceStartTime} - {studioSettings.attendanceEndTime} WIB</span> • Loyalty: <span className="font-mono font-bold">Cukur {studioSettings.loyaltyTargetCuts}x Gratis 1x</span> • Maks. Kasbon: <span className="font-mono font-bold">Rp {studioSettings.maxKasbonAmount.toLocaleString("id-ID")}</span> • Jatah Libur: <span className="font-mono font-bold">{studioSettings.monthlyLeaveLimit} hari/bln (Potongan Rp {studioSettings.absencePenaltyPerDay.toLocaleString("id-ID")}/hari)</span>
                     </div>
                     <div className="text-neutral-300">
                       Absen masuk di atas {studioSettings.attendanceStartTime} WIB = Terlambat. Transaksi di luar {studioSettings.attendanceStartTime} - {studioSettings.attendanceEndTime} WIB = Bonus Komisi Lembur.
@@ -6677,14 +7518,56 @@ export default function AdminDashboardPage() {
                     Pantau error client-side, timeout API, dan status koneksi perangkat kasir secara jarak jauh.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => loadDiagnostics()}
-                  disabled={diagLoading}
-                  className="px-4 py-2 bg-neutral-950 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold cursor-pointer disabled:opacity-50"
-                >
-                  {diagLoading ? "Memuat..." : "Muat Ulang Data"}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isSavingSettings}
+                    onClick={async () => {
+                      const nextEnabled = !studioSettings.diagnosticsHeartbeatEnabled;
+                      const nextPayload = { ...studioSettings, diagnosticsHeartbeatEnabled: nextEnabled };
+                      setIsSavingSettings(true);
+                      try {
+                        const res = await fetch("/api/settings", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify(nextPayload),
+                        });
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok) {
+                          showToast(data.error || "Gagal mengubah status heartbeat.", "error");
+                          return;
+                        }
+                        const saved = data.settings || nextPayload;
+                        setStudioSettings(saved);
+                        setLastSavedStudioSettings(saved);
+                        showToast(
+                          nextEnabled
+                            ? "Heartbeat diagnostik DIAKTIFKAN untuk seluruh perangkat."
+                            : "Heartbeat diagnostik DINONAKTIFKAN."
+                        );
+                      } catch {
+                        showToast("Koneksi gagal saat mengubah status heartbeat.", "error");
+                      } finally {
+                        setIsSavingSettings(false);
+                      }
+                    }}
+                    className={`px-3.5 py-2 rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] cursor-pointer disabled:opacity-50 ${
+                      studioSettings.diagnosticsHeartbeatEnabled
+                        ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                        : "bg-amber-100 text-amber-800 hover:bg-amber-200"
+                    }`}
+                  >
+                    {studioSettings.diagnosticsHeartbeatEnabled ? "Heartbeat: AKTIF" : "Heartbeat: NONAKTIF"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => loadDiagnostics()}
+                    disabled={diagLoading}
+                    className="px-4 py-2 bg-neutral-950 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {diagLoading ? "Memuat..." : "Muat Ulang Data"}
+                  </button>
+                </div>
               </div>
 
               {/* Filters */}
@@ -8773,12 +9656,13 @@ export default function AdminDashboardPage() {
               </h3>
               <p className="text-[11px] text-neutral-500">
                 Periode Bulan:{" "}
-                {new Date().toLocaleDateString("id-ID", {
-                  timeZone: "Asia/Jakarta",
-                  month: "long",
-                  year: "numeric",
-                })}{" "}
-                • Dokumen Resmi Studio
+                {selectedPayrollSlip.periodLabel ||
+                  new Date().toLocaleDateString("id-ID", {
+                    timeZone: "Asia/Jakarta",
+                    month: "long",
+                    year: "numeric",
+                  })}{" "}
+                • Dokumen Resmi Studio {selectedPayrollSlip.isPaid ? "• LUNAS DIBAYAR" : ""}
               </p>
             </div>
 
@@ -8846,6 +9730,12 @@ export default function AdminDashboardPage() {
                     : "Rp 0"}
                 </span>
               </div>
+              {(selectedPayrollSlip.absenceDeduction || 0) > 0 && (
+                <div className="flex justify-between text-rose-600 font-medium">
+                  <span>Potongan Kelebihan Libur ({selectedPayrollSlip.excessLeaveDays || 0} hari):</span>
+                  <span>-Rp {(selectedPayrollSlip.absenceDeduction || 0).toLocaleString("id-ID")}</span>
+                </div>
+              )}
             </div>
 
             {/* Total Take Home Pay */}
@@ -8853,10 +9743,12 @@ export default function AdminDashboardPage() {
               <div className="flex justify-between items-center text-sm font-bold text-neutral-950 pt-1">
                 <span>TOTAL TAKE HOME PAY:</span>
                 <span className="font-serif text-lg text-emerald-700 font-extrabold">
-                  Rp {(
+                  Rp {Math.max(
+                    0,
                     selectedPayrollSlip.basePayTotal +
-                    selectedPayrollSlip.totalCommission -
-                    selectedPayrollSlip.kasbonDeduction
+                      selectedPayrollSlip.totalCommission -
+                      selectedPayrollSlip.kasbonDeduction -
+                      (selectedPayrollSlip.absenceDeduction || 0)
                   ).toLocaleString("id-ID")}
                 </span>
               </div>
@@ -9087,86 +9979,131 @@ export default function AdminDashboardPage() {
           onClick={() => setIsPayrollRecapOpen(false)}
           className="fixed inset-0 bg-neutral-950/70 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto"
         >
+          <style media="print">{`@page { size: A4 landscape; margin: 8mm; }`}</style>
           <div
+            id="payroll-recap-printable"
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-2xl w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 relative animate-in fade-in zoom-in-95 my-8"
+            className="bg-white rounded-xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-6xl w-full p-6 text-neutral-900 font-sans relative animate-in fade-in zoom-in-95 my-8"
           >
-            <div className="flex items-center justify-between pb-3 border-b border-neutral-200">
+            <div className="flex items-start justify-between pb-4 border-b-2 border-neutral-950">
               <div>
-                <h3 className="font-serif text-base font-bold text-neutral-900">
-                  Rekapitulasi Payroll Bulanan Capster
+                <span className="text-[10px] font-bold uppercase tracking-[0.25em] text-neutral-500 block">
+                  MONOKROM HAIR STUDIO KARAWANG • DOKUMEN RESMI
+                </span>
+                <h3 className="font-serif text-lg font-bold text-neutral-950 mt-0.5">
+                  Rekapitulasi Payroll Bulanan Capster — {payrollPeriodLabel}
                 </h3>
-                <p className="text-xs text-neutral-500">
-                  Ringkasan gaji pokok bulanan, komisi lembur, dan potongan kasbon seluruh capster terdaftar.
+                <p className="text-[11px] text-neutral-500 mt-0.5">
+                  Cabang: {effectiveBranch === "all" ? "Semua Cabang (Studio 1 & 2)" : user.branchName} • Dicetak:{" "}
+                  {new Date().toLocaleString("id-ID", { timeZone: "Asia/Jakarta", dateStyle: "medium", timeStyle: "short" })} WIB
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsPayrollRecapOpen(false)}
-                className="text-neutral-400 hover:text-neutral-900 text-lg font-bold w-8 h-8 rounded-full flex items-center justify-center hover:bg-neutral-100 cursor-pointer"
+                className="no-print text-neutral-400 hover:text-neutral-900 text-lg font-bold w-8 h-8 rounded-full flex items-center justify-center hover:bg-neutral-100 cursor-pointer"
               >
                 ×
               </button>
             </div>
 
             <div className="mt-4 overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <table className="w-full text-left text-[11px]">
                 <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white">
                   <tr>
                     <th className="p-2.5">Capster</th>
                     <th className="p-2.5">Cabang</th>
+                    <th className="p-2.5 text-center">Hadir</th>
                     <th className="p-2.5 text-right">Gaji Pokok</th>
-                    <th className="p-2.5 text-right">Komisi Lembur</th>
+                    <th className="p-2.5 text-right">Lembur</th>
+                    <th className="p-2.5 text-right">Treatment</th>
+                    <th className="p-2.5 text-right">Produk</th>
                     <th className="p-2.5 text-right">Kasbon</th>
+                    <th className="p-2.5 text-right">Pot. Libur</th>
                     <th className="p-2.5 text-right">Take Home Pay</th>
+                    <th className="p-2.5 text-center">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y-2 divide-neutral-200">
-                  {registeredCapsters.length === 0 ? (
+                  {payrollComputedRows.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="p-6 text-center text-neutral-500">
+                      <td colSpan={11} className="p-6 text-center text-neutral-500">
                         Belum ada data capster terdaftar untuk direkap.
                       </td>
                     </tr>
                   ) : (
-                    registeredCapsters
-                      .filter((c) => {
-                        if (user.role === "capster") {
-                          return c.id === (user.capsterId || "") || c.name.toLowerCase().includes(user.name.split(" ")[0].toLowerCase());
-                        }
-                        return effectiveBranch === "all" ? true : c.branchId === effectiveBranch;
-                      })
-                      .map((c) => {
-                        const basePay = c.baseMonthlyPay || 0;
-                        const overtimeTrx = transactions.filter(
-                          (t) => t.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && t.status === "Lunas" && t.isOvertime
-                        );
-                        const overtimeOmset = overtimeTrx.reduce((sum, t) => sum + t.totalAmount, 0);
-                        const overtimeComm =
-                          c.serviceCommissionType === "fixed"
-                            ? overtimeTrx.length * (c.serviceCommissionRate || 0)
-                            : Math.round(overtimeOmset * ((c.serviceCommissionRate || 40) / 100));
-                        const approvedKasbon = kasbonList
-                          .filter((k) => k.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && k.status === "Disetujui")
-                          .reduce((sum, k) => sum + k.nominal, 0);
-                        const thp = basePay + overtimeComm - approvedKasbon;
-                        return (
-                          <tr key={c.id}>
-                            <td className="p-2.5 font-bold text-neutral-900">{c.name}</td>
-                            <td className="p-2.5 text-neutral-500">{c.branchId === "cabang1" ? "Studio 1" : "Studio 2"}</td>
-                            <td className="p-2.5 text-right">Rp {basePay.toLocaleString("id-ID")}</td>
-                            <td className="p-2.5 text-right text-amber-700">Rp {overtimeComm.toLocaleString("id-ID")}</td>
-                            <td className="p-2.5 text-right text-rose-600">-Rp {approvedKasbon.toLocaleString("id-ID")}</td>
-                            <td className="p-2.5 text-right font-bold text-emerald-700">Rp {thp.toLocaleString("id-ID")}</td>
-                          </tr>
-                        );
-                      })
+                    payrollComputedRows.map((row) => (
+                      <tr key={row.capster.id}>
+                        <td className="p-2.5 font-bold text-neutral-900 whitespace-nowrap">{row.capster.name}</td>
+                        <td className="p-2.5 text-neutral-500 whitespace-nowrap">
+                          {row.capster.branchId === "cabang1" ? "Studio 1" : "Studio 2"}
+                        </td>
+                        <td className="p-2.5 text-center font-mono">{row.daysPresent} hr</td>
+                        <td className="p-2.5 text-right whitespace-nowrap">Rp {row.totalBasePay.toLocaleString("id-ID")}</td>
+                        <td className="p-2.5 text-right text-amber-700 whitespace-nowrap">Rp {row.serviceComm.toLocaleString("id-ID")}</td>
+                        <td className="p-2.5 text-right text-emerald-700 whitespace-nowrap">Rp {row.treatmentComm.toLocaleString("id-ID")}</td>
+                        <td className="p-2.5 text-right text-emerald-700 whitespace-nowrap">Rp {row.prodComm.toLocaleString("id-ID")}</td>
+                        <td className="p-2.5 text-right text-rose-600 whitespace-nowrap">-Rp {row.approvedKasbon.toLocaleString("id-ID")}</td>
+                        <td className="p-2.5 text-right text-rose-600 whitespace-nowrap">-Rp {row.absenceDeduction.toLocaleString("id-ID")}</td>
+                        <td className="p-2.5 text-right font-bold text-emerald-700 whitespace-nowrap">Rp {row.takeHomePay.toLocaleString("id-ID")}</td>
+                        <td className="p-2.5 text-center whitespace-nowrap">
+                          {row.paidRecord ? (
+                            <span className="px-2 py-0.5 rounded-xl bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                              Sudah Bayar
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-xl bg-neutral-100 text-neutral-600 text-[10px] font-bold">
+                              Belum
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))
                   )}
                 </tbody>
+                {payrollComputedRows.length > 0 && (
+                  <tfoot className="bg-neutral-100 border-t-2 border-neutral-950 font-bold text-[11px]">
+                    <tr>
+                      <td colSpan={3} className="p-2.5 text-right uppercase">Total ({payrollComputedRows.length} Capster)</td>
+                      <td className="p-2.5 text-right whitespace-nowrap">
+                        Rp {payrollComputedRows.reduce((s, r) => s + r.totalBasePay, 0).toLocaleString("id-ID")}
+                      </td>
+                      <td className="p-2.5 text-right text-amber-700 whitespace-nowrap">
+                        Rp {payrollComputedRows.reduce((s, r) => s + r.serviceComm, 0).toLocaleString("id-ID")}
+                      </td>
+                      <td className="p-2.5 text-right text-emerald-700 whitespace-nowrap">
+                        Rp {payrollComputedRows.reduce((s, r) => s + r.treatmentComm, 0).toLocaleString("id-ID")}
+                      </td>
+                      <td className="p-2.5 text-right text-emerald-700 whitespace-nowrap">
+                        Rp {payrollComputedRows.reduce((s, r) => s + r.prodComm, 0).toLocaleString("id-ID")}
+                      </td>
+                      <td className="p-2.5 text-right text-rose-600 whitespace-nowrap">
+                        -Rp {payrollComputedRows.reduce((s, r) => s + r.approvedKasbon, 0).toLocaleString("id-ID")}
+                      </td>
+                      <td className="p-2.5 text-right text-rose-600 whitespace-nowrap">
+                        -Rp {payrollComputedRows.reduce((s, r) => s + r.absenceDeduction, 0).toLocaleString("id-ID")}
+                      </td>
+                      <td className="p-2.5 text-right text-emerald-700 whitespace-nowrap">
+                        Rp {payrollComputedRows.reduce((s, r) => s + r.takeHomePay, 0).toLocaleString("id-ID")}
+                      </td>
+                      <td></td>
+                    </tr>
+                  </tfoot>
+                )}
               </table>
             </div>
 
-            <div className="mt-5 flex items-center justify-end gap-2">
+            <div className="mt-6 pt-4 border-t border-dashed border-neutral-300 flex justify-end text-[11px] text-neutral-600">
+              <div className="text-center min-w-[180px]">
+                <span className="block font-semibold">Disetujui Oleh,</span>
+                <div className="h-12" />
+                <span className="font-bold text-neutral-900 border-t border-neutral-400 pt-1 block">
+                  Owner
+                </span>
+              </div>
+            </div>
+
+            <div className="no-print mt-5 flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setIsPayrollRecapOpen(false)}
@@ -9180,7 +10117,7 @@ export default function AdminDashboardPage() {
                   window.print();
                   showToast("Menyiapkan dokumen cetak rekap payroll...");
                 }}
-                className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+                className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[3px_3px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer"
               >
                 Cetak Dokumen
               </button>
@@ -9334,6 +10271,147 @@ export default function AdminDashboardPage() {
           >
             ×
           </button>
+        </div>
+      )}
+
+      {/* =========================================================================
+          MODAL: CATAT PENGELUARAN OPERASIONAL
+      ========================================================================= */}
+      {isAddExpenseModalOpen && (
+        <div
+          onClick={() => setIsAddExpenseModalOpen(false)}
+          className="fixed inset-0 bg-neutral-950/70 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-md w-full p-6 text-neutral-900 font-sans animate-in fade-in zoom-in-95 duration-150"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-neutral-200">
+              <div>
+                <h3 className="font-serif text-lg font-bold text-neutral-900">
+                  Catat Pengeluaran Operasional
+                </h3>
+                <p className="text-[11px] text-neutral-500">
+                  Otomatis mengurangi estimasi Laba Bersih Studio.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAddExpenseModalOpen(false)}
+                className="w-8 h-8 rounded-full hover:bg-neutral-100 text-neutral-500 font-bold cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+
+            <form onSubmit={handleAddExpense} className="mt-4 space-y-3 text-xs">
+              {user.role === "super_admin" && selectedBranch === "all" && (
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                    Cabang Studio *
+                  </label>
+                  <select
+                    value={expenseForm.branchId}
+                    onChange={(e) =>
+                      setExpenseForm((prev) => ({
+                        ...prev,
+                        branchId: e.target.value === "cabang2" ? "cabang2" : "cabang1",
+                      }))
+                    }
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl bg-white font-semibold"
+                  >
+                    <option value="cabang1">Studio 1 — Syeh Quro</option>
+                    <option value="cabang2">Studio 2 — Telukjambe</option>
+                  </select>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                    Tanggal *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={expenseForm.expenseDate}
+                    onChange={(e) =>
+                      setExpenseForm((prev) => ({ ...prev, expenseDate: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl bg-white font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                    Kategori *
+                  </label>
+                  <select
+                    value={expenseForm.category}
+                    onChange={(e) =>
+                      setExpenseForm((prev) => ({ ...prev, category: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl bg-white font-semibold"
+                  >
+                    <option value="Perlengkapan Studio">Perlengkapan Studio</option>
+                    <option value="Listrik & Air">Listrik &amp; Air</option>
+                    <option value="Kebersihan">Kebersihan</option>
+                    <option value="Sewa & Perawatan">Sewa &amp; Perawatan</option>
+                    <option value="Operasional Lainnya">Operasional Lainnya</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                  Nominal Pengeluaran (Rp) *
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  required
+                  value={formatRibuan(expenseForm.amount)}
+                  onChange={(e) =>
+                    setExpenseForm((prev) => ({ ...prev, amount: parseRibuan(e.target.value) }))
+                  }
+                  placeholder="Contoh: 50.000"
+                  className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl bg-white font-mono font-bold"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                  Keterangan *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={expenseForm.description}
+                  onChange={(e) =>
+                    setExpenseForm((prev) => ({ ...prev, description: e.target.value }))
+                  }
+                  placeholder="Contoh: Beli 2 air galon + tisu"
+                  className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl bg-white"
+                />
+              </div>
+
+              <div className="pt-3 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsAddExpenseModalOpen(false)}
+                  className="px-4 py-2 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingExpense}
+                  className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[3px_3px_0px_#0a0a0a] cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingExpense ? "Menyimpan..." : "Simpan Pengeluaran"}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 

@@ -38,6 +38,8 @@ export async function GET() {
       customerRows,
       settingsRows,
       attendanceCountRows,
+      expenseRows,
+      payrollPaymentRows,
     ] = await Promise.all([
       safeQuery("bookings", () =>
         isSuperAdmin
@@ -105,7 +107,7 @@ export async function GET() {
           : sql`SELECT id, name, phone, branch_id, stamps_count, last_visit_at FROM customers ORDER BY last_visit_at DESC`
       ),
       safeQuery("studio_settings", () =>
-        sql`SELECT attendance_start_time, attendance_end_time, loyalty_target_cuts, max_kasbon_amount, whatsapp_cabang1, whatsapp_cabang2 FROM studio_settings WHERE id = 'default' LIMIT 1`
+        sql`SELECT * FROM studio_settings WHERE id = 'default' LIMIT 1`
       ),
       safeQuery("attendance_counts", () =>
         isSuperAdmin
@@ -113,6 +115,20 @@ export async function GET() {
           : isBranchAdmin
           ? sql`SELECT capster_id, COUNT(*)::int AS total_days FROM attendance WHERE branch_id = ${branch} GROUP BY capster_id`
           : sql`SELECT capster_id, COUNT(*)::int AS total_days FROM attendance WHERE capster_id = ${session.capsterId || session.id} GROUP BY capster_id`
+      ),
+      safeQuery("expenses", () =>
+        isCapster
+          ? Promise.resolve([])
+          : isSuperAdmin
+          ? sql`SELECT id, branch_id, branch_name, category, description, amount, expense_date, created_by, created_at FROM expenses ORDER BY expense_date DESC, created_at DESC LIMIT 300`
+          : sql`SELECT id, branch_id, branch_name, category, description, amount, expense_date, created_by, created_at FROM expenses WHERE branch_id = ${branch} ORDER BY expense_date DESC, created_at DESC LIMIT 300`
+      ),
+      safeQuery("payroll_payments", () =>
+        isSuperAdmin
+          ? sql`SELECT id, capster_id, capster_name, branch_id, period_ym, base_pay_net, commission_total, total_paid, paid_by, paid_at FROM payroll_payments ORDER BY paid_at DESC LIMIT 300`
+          : isBranchAdmin
+          ? sql`SELECT id, capster_id, capster_name, branch_id, period_ym, base_pay_net, commission_total, total_paid, paid_by, paid_at FROM payroll_payments WHERE branch_id = ${branch} ORDER BY paid_at DESC LIMIT 300`
+          : sql`SELECT id, capster_id, capster_name, branch_id, period_ym, base_pay_net, commission_total, total_paid, paid_by, paid_at FROM payroll_payments WHERE capster_id = ${session.capsterId || session.id} ORDER BY paid_at DESC LIMIT 100`
       ),
     ]);
 
@@ -122,6 +138,9 @@ export async function GET() {
     const maxKasbonAmount = Number(settingsRows[0]?.max_kasbon_amount) || 500000;
     const whatsappCabang1 = String(settingsRows[0]?.whatsapp_cabang1 || "");
     const whatsappCabang2 = String(settingsRows[0]?.whatsapp_cabang2 || "");
+    const monthlyLeaveLimit = Math.max(0, Number(settingsRows[0]?.monthly_leave_limit ?? 4));
+    const absencePenaltyPerDay = Math.max(0, Number(settingsRows[0]?.absence_penalty_per_day ?? 50000));
+    const diagnosticsHeartbeatEnabled = settingsRows[0]?.diagnostics_heartbeat_enabled !== false;
     const [startH, startM] = attendanceStartTime.split(":").map(Number);
     const [endH, endM] = attendanceEndTime.split(":").map(Number);
     const startTotalMin = (startH || 10) * 60 + (startM || 0);
@@ -346,6 +365,29 @@ export async function GET() {
             }) + " WIB"
           : "-",
       })),
+      expenses: expenseRows.map((e) => ({
+        id: String(e.id),
+        branchId: e.branch_id === "cabang2" ? "cabang2" : "cabang1",
+        branchName: String(e.branch_name),
+        category: String(e.category),
+        description: String(e.description),
+        amount: Number(e.amount) || 0,
+        expenseDate: String(e.expense_date),
+        createdBy: String(e.created_by),
+        createdAtIso: e.created_at ? new Date(String(e.created_at)).toISOString() : undefined,
+      })),
+      payrollPayments: payrollPaymentRows.map((p) => ({
+        id: String(p.id),
+        capsterId: String(p.capster_id),
+        capsterName: String(p.capster_name),
+        branchId: p.branch_id === "cabang2" ? "cabang2" : "cabang1",
+        periodYm: String(p.period_ym),
+        basePayNet: Number(p.base_pay_net) || 0,
+        commissionTotal: Number(p.commission_total) || 0,
+        totalPaid: Number(p.total_paid) || 0,
+        paidBy: String(p.paid_by),
+        paidAtIso: p.paid_at ? new Date(String(p.paid_at)).toISOString() : undefined,
+      })),
       settings: {
         attendanceStartTime,
         attendanceEndTime,
@@ -353,6 +395,9 @@ export async function GET() {
         maxKasbonAmount,
         whatsappCabang1,
         whatsappCabang2,
+        monthlyLeaveLimit,
+        absencePenaltyPerDay,
+        diagnosticsHeartbeatEnabled,
       },
     },
     {

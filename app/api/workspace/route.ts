@@ -68,10 +68,10 @@ export async function GET() {
       safeQuery("packages", () => sql`SELECT * FROM packages ORDER BY created_at DESC`),
       safeQuery("attendance", () =>
         isSuperAdmin
-          ? sql`SELECT id, capster_id, capster_name, branch_id, role, clock_in, clock_out, status, date, (photo_url IS NOT NULL AND photo_url <> '') AS has_photo, late_minutes FROM attendance ORDER BY created_at DESC LIMIT 150`
+          ? sql`SELECT id, capster_id, capster_name, branch_id, role, clock_in, clock_out, status, date, (photo_url IS NOT NULL AND photo_url <> '') AS has_photo, late_minutes FROM attendance ORDER BY created_at DESC LIMIT 600`
           : isBranchAdmin
-          ? sql`SELECT id, capster_id, capster_name, branch_id, role, clock_in, clock_out, status, date, (photo_url IS NOT NULL AND photo_url <> '') AS has_photo, late_minutes FROM attendance WHERE branch_id = ${branch} ORDER BY created_at DESC LIMIT 150`
-          : sql`SELECT id, capster_id, capster_name, branch_id, role, clock_in, clock_out, status, date, (photo_url IS NOT NULL AND photo_url <> '') AS has_photo, late_minutes FROM attendance WHERE capster_id = ${session.capsterId || session.id} ORDER BY created_at DESC LIMIT 150`
+          ? sql`SELECT id, capster_id, capster_name, branch_id, role, clock_in, clock_out, status, date, (photo_url IS NOT NULL AND photo_url <> '') AS has_photo, late_minutes FROM attendance WHERE branch_id = ${branch} ORDER BY created_at DESC LIMIT 600`
+          : sql`SELECT id, capster_id, capster_name, branch_id, role, clock_in, clock_out, status, date, (photo_url IS NOT NULL AND photo_url <> '') AS has_photo, late_minutes FROM attendance WHERE capster_id = ${session.capsterId || session.id} ORDER BY created_at DESC LIMIT 600`
       ),
       safeQuery("kasbon", () =>
         isSuperAdmin
@@ -140,6 +140,8 @@ export async function GET() {
     const whatsappCabang2 = String(settingsRows[0]?.whatsapp_cabang2 || "");
     const monthlyLeaveLimit = Math.max(0, Number(settingsRows[0]?.monthly_leave_limit ?? 4));
     const absencePenaltyPerDay = Math.max(0, Number(settingsRows[0]?.absence_penalty_per_day ?? 50000));
+    const accumulateLeaveEnabled = settingsRows[0]?.accumulate_leave_enabled !== false;
+    const latePenaltyPerBlock = Math.max(0, Number(settingsRows[0]?.late_penalty_per_block ?? 25000));
     const diagnosticsHeartbeatEnabled = settingsRows[0]?.diagnostics_heartbeat_enabled !== false;
     const [startH, startM] = attendanceStartTime.split(":").map(Number);
     const [endH, endM] = attendanceEndTime.split(":").map(Number);
@@ -397,6 +399,8 @@ export async function GET() {
         whatsappCabang2,
         monthlyLeaveLimit,
         absencePenaltyPerDay,
+        accumulateLeaveEnabled,
+        latePenaltyPerBlock,
         diagnosticsHeartbeatEnabled,
       },
     },

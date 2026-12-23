@@ -392,6 +392,8 @@ export default function AdminDashboardPage() {
     whatsappCabang2: string;
     monthlyLeaveLimit: number;
     absencePenaltyPerDay: number;
+    accumulateLeaveEnabled: boolean;
+    latePenaltyPerBlock: number;
     diagnosticsHeartbeatEnabled: boolean;
   }>({
     attendanceStartTime: "10:00",
@@ -402,6 +404,8 @@ export default function AdminDashboardPage() {
     whatsappCabang2: "",
     monthlyLeaveLimit: 4,
     absencePenaltyPerDay: 50000,
+    accumulateLeaveEnabled: true,
+    latePenaltyPerBlock: 25000,
     diagnosticsHeartbeatEnabled: true,
   });
   const [lastSavedStudioSettings, setLastSavedStudioSettings] = useState(studioSettings);
@@ -442,7 +446,9 @@ export default function AdminDashboardPage() {
       }
       if (
         studioSettings.monthlyLeaveLimit !== lastSavedStudioSettings.monthlyLeaveLimit ||
-        studioSettings.absencePenaltyPerDay !== lastSavedStudioSettings.absencePenaltyPerDay
+        studioSettings.absencePenaltyPerDay !== lastSavedStudioSettings.absencePenaltyPerDay ||
+        studioSettings.accumulateLeaveEnabled !== lastSavedStudioSettings.accumulateLeaveEnabled ||
+        studioSettings.latePenaltyPerBlock !== lastSavedStudioSettings.latePenaltyPerBlock
       ) {
         changedParts.push("Jatah Libur & Potongan");
       }
@@ -2772,6 +2778,22 @@ export default function AdminDashboardPage() {
   const payrollPeriodYm = `${payrollSelectedYear}-${String(payrollSelectedMonth).padStart(2, "0")}`;
   const payrollPeriodLabel = `${MONTH_NAMES_ID[payrollSelectedMonth - 1]} ${payrollSelectedYear}`;
 
+  const getLatePenaltyBlocks = (clockInStr: string, startTimeStr: string): number => {
+    const parseMin = (hhmm: string): number | null => {
+      const m = String(hhmm || "").match(/(\d{1,2})[:.](\d{2})/);
+      if (!m) return null;
+      return Number(m[1]) * 60 + Number(m[2]);
+    };
+    const clockInMin = parseMin(clockInStr);
+    const startMin = parseMin(startTimeStr);
+    if (clockInMin === null || startMin === null || clockInMin <= startMin) return 0;
+    if (startMin < 12 * 60) {
+      if (clockInMin < 12 * 60) return 1;
+      return 2 + Math.floor((clockInMin - 12 * 60) / 180);
+    }
+    return 1 + Math.floor((clockInMin - startMin) / 180);
+  };
+
   const payrollComputedRows = registeredCapsters
     .filter((c) => {
       if (user.role === "capster") {
@@ -2842,12 +2864,19 @@ export default function AdminDashboardPage() {
         })
         .reduce((sum, k) => sum + k.nominal, 0);
 
-      const presentDatesSet = new Set(
-        attendanceList
-          .filter((a) => a.capsterId.toUpperCase() === c.id.toUpperCase())
-          .map((a) => parseIndoShortDateToYmd(a.date))
-          .filter((ymd) => ymd.startsWith(payrollPeriodYm))
+      const capAttendanceAll = attendanceList.filter(
+        (a) => a.capsterId.toUpperCase() === c.id.toUpperCase()
       );
+      const presentDatesByMonth = new Map<string, Set<string>>();
+      capAttendanceAll.forEach((a) => {
+        const ymd = parseIndoShortDateToYmd(a.date);
+        if (!ymd) return;
+        const ym = ymd.slice(0, 7);
+        if (!presentDatesByMonth.has(ym)) presentDatesByMonth.set(ym, new Set());
+        presentDatesByMonth.get(ym)!.add(ymd);
+      });
+
+      const presentDatesSet = presentDatesByMonth.get(payrollPeriodYm) || new Set<string>();
       const presentThisMonth = presentDatesSet.size;
       const wibNowPayroll = new Date(Date.now() + 7 * 60 * 60 * 1000);
       const currentWibYm = wibNowPayroll.toISOString().slice(0, 7);
@@ -2860,13 +2889,53 @@ export default function AdminDashboardPage() {
       const absentDaysThisMonth = Math.max(0, elapsedDaysInSelectedMonth - presentThisMonth);
       const monthlyLeaveLimit = Math.max(0, studioSettings.monthlyLeaveLimit ?? 4);
       const absencePenaltyPerDay = Math.max(0, studioSettings.absencePenaltyPerDay ?? 50000);
-      const remainingLeaveDays = Math.max(0, monthlyLeaveLimit - absentDaysThisMonth);
-      const excessLeaveDays = Math.max(0, absentDaysThisMonth - monthlyLeaveLimit);
+      const accumulateLeaveEnabled = studioSettings.accumulateLeaveEnabled !== false;
+      const latePenaltyPerBlock = Math.max(0, studioSettings.latePenaltyPerBlock ?? 25000);
+
+      let carriedOverLeave = 0;
+      if (accumulateLeaveEnabled) {
+        const priorMonths = Array.from(presentDatesByMonth.keys())
+          .filter((ym) => ym < payrollPeriodYm)
+          .sort();
+        let carry = 0;
+        for (const ym of priorMonths) {
+          if (ym > currentWibYm) continue;
+          const [py, pm] = ym.split("-").map(Number);
+          const daysInPriorMonth =
+            ym === currentWibYm
+              ? wibNowPayroll.getUTCDate()
+              : new Date(py, pm, 0).getDate();
+          const presentPrior = presentDatesByMonth.get(ym)?.size || 0;
+          const absentPrior = Math.max(0, daysInPriorMonth - presentPrior);
+          const limitPrior = monthlyLeaveLimit + carry;
+          carry = Math.max(0, limitPrior - absentPrior);
+        }
+        carriedOverLeave = carry;
+      }
+
+      const effectiveLeaveLimit = monthlyLeaveLimit + carriedOverLeave;
+      const remainingLeaveDays = Math.max(0, effectiveLeaveLimit - absentDaysThisMonth);
+      const excessLeaveDays = Math.max(0, absentDaysThisMonth - effectiveLeaveLimit);
       const absenceDeduction = excessLeaveDays * absencePenaltyPerDay;
+
+      const lateRecordsByDate = new Map<string, number>();
+      capAttendanceAll.forEach((a) => {
+        if (a.status !== "Terlambat") return;
+        const ymd = parseIndoShortDateToYmd(a.date);
+        if (!ymd || !ymd.startsWith(payrollPeriodYm)) return;
+        const blocks = getLatePenaltyBlocks(a.clockIn, studioSettings.attendanceStartTime);
+        if (blocks > 0) {
+          const prev = lateRecordsByDate.get(ymd) || 0;
+          if (blocks > prev) lateRecordsByDate.set(ymd, blocks);
+        }
+      });
+      const lateDaysCount = lateRecordsByDate.size;
+      const lateTotalBlocks = Array.from(lateRecordsByDate.values()).reduce((sum, b) => sum + b, 0);
+      const lateDeduction = lateTotalBlocks * latePenaltyPerBlock;
 
       const totalBasePay = c.baseMonthlyPay || 0;
       const baseDaily = Math.round(totalBasePay / 26);
-      const basePayNet = Math.max(0, totalBasePay - absenceDeduction);
+      const basePayNet = Math.max(0, totalBasePay - absenceDeduction - lateDeduction);
       const takeHomePay = Math.max(0, basePayNet + totalComm - approvedKasbon);
       const paidRecord = payrollPayments.find(
         (p) => p.capsterId.toUpperCase() === c.id.toUpperCase() && p.periodYm === payrollPeriodYm
@@ -2876,10 +2945,15 @@ export default function AdminDashboardPage() {
         capster: c,
         daysPresent: presentThisMonth,
         absentDaysThisMonth,
+        carriedOverLeave,
+        effectiveLeaveLimit,
         remainingLeaveDays,
         excessLeaveDays,
         monthlyLeaveLimit,
         absenceDeduction,
+        lateDaysCount,
+        lateTotalBlocks,
+        lateDeduction,
         totalBasePay,
         baseDaily,
         basePayNet,
@@ -7024,15 +7098,24 @@ export default function AdminDashboardPage() {
                               </div>
                             )}
                             <div className="flex justify-between text-neutral-600 pt-1 border-t border-dashed border-neutral-200">
-                              <span>Sisa Jatah Libur Bulan Ini ({row.absentDaysThisMonth}x tidak absen):</span>
+                              <span>
+                                Sisa Jatah Libur ({row.absentDaysThisMonth}x absen
+                                {row.carriedOverLeave > 0 ? `, +${row.carriedOverLeave} akumulasi` : ""}):
+                              </span>
                               <span className={`font-bold ${row.remainingLeaveDays === 0 ? "text-rose-600" : "text-neutral-900"}`}>
-                                {row.remainingLeaveDays} / {row.monthlyLeaveLimit} hari
+                                {row.remainingLeaveDays} / {row.effectiveLeaveLimit} hari
                               </span>
                             </div>
                             {row.absenceDeduction > 0 && (
                               <div className="flex justify-between text-rose-600 font-medium">
                                 <span>Potongan Kelebihan Libur ({row.excessLeaveDays} hari):</span>
                                 <span>-Rp {row.absenceDeduction.toLocaleString("id-ID")}</span>
+                              </div>
+                            )}
+                            {row.lateDeduction > 0 && (
+                              <div className="flex justify-between text-rose-600 font-medium">
+                                <span>Potongan Keterlambatan ({row.lateDaysCount} hr • {row.lateTotalBlocks} blok):</span>
+                                <span>-Rp {row.lateDeduction.toLocaleString("id-ID")}</span>
                               </div>
                             )}
                           </div>
@@ -7080,9 +7163,13 @@ export default function AdminDashboardPage() {
                                     totalCommission: row.totalComm,
                                     kasbonDeduction: row.approvedKasbon,
                                     absenceDeduction: row.absenceDeduction,
+                                    lateDaysCount: row.lateDaysCount,
+                                    lateTotalBlocks: row.lateTotalBlocks,
+                                    lateDeduction: row.lateDeduction,
                                     excessLeaveDays: row.excessLeaveDays,
                                     remainingLeaveDays: row.remainingLeaveDays,
-                                    monthlyLeaveLimit: row.monthlyLeaveLimit,
+                                    monthlyLeaveLimit: row.effectiveLeaveLimit,
+                                    carriedOverLeave: row.carriedOverLeave,
                                   });
                                 }}
                                 className="px-3 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-xs font-bold transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer"
@@ -7408,8 +7495,22 @@ export default function AdminDashboardPage() {
                           required
                           className="w-full px-3.5 py-2.5 bg-white border-2 border-neutral-950 rounded-xl text-sm font-mono font-bold text-neutral-950 focus:outline-none"
                         />
-                        <p className="text-[11px] text-neutral-500 mt-2">
-                          Batas hari tidak absen dalam 1 bulan tanpa potongan gaji (default: 4 hari).
+                        <label className="mt-3 flex items-center gap-2 text-xs font-semibold text-neutral-800 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={studioSettings.accumulateLeaveEnabled}
+                            onChange={(e) =>
+                              setStudioSettings((prev) => ({
+                                ...prev,
+                                accumulateLeaveEnabled: e.target.checked,
+                              }))
+                            }
+                            className="w-4 h-4 accent-neutral-950 rounded cursor-pointer"
+                          />
+                          <span>Akumulasikan sisa jatah libur ke bulan berikutnya</span>
+                        </label>
+                        <p className="text-[11px] text-neutral-500 mt-1.5">
+                          Jika aktif, sisa jatah libur yang tidak terpakai otomatis menambah jatah libur bulan selanjutnya.
                         </p>
                       </div>
 
@@ -7435,6 +7536,32 @@ export default function AdminDashboardPage() {
                           Setiap hari tidak absen di atas <strong className="text-neutral-900">{studioSettings.monthlyLeaveLimit} hari</strong> memotong gaji sebesar <strong className="text-rose-600">Rp {studioSettings.absencePenaltyPerDay.toLocaleString("id-ID")}</strong>/hari.
                         </p>
                       </div>
+                    </div>
+
+                    <div className="p-4 bg-neutral-50 border-2 border-neutral-950 rounded-xl">
+                      <label className="block text-[11px] uppercase tracking-wider font-bold text-neutral-800 mb-1.5">
+                        Potongan Keterlambatan Masuk (Rp per Blok / Kelipatan 3 Jam)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={formatRibuan(studioSettings.latePenaltyPerBlock)}
+                        onChange={(e) =>
+                          setStudioSettings((prev) => ({
+                            ...prev,
+                            latePenaltyPerBlock: parseRibuan(e.target.value),
+                          }))
+                        }
+                        placeholder="25.000"
+                        required
+                        className="w-full sm:w-1/2 px-3.5 py-2.5 bg-white border-2 border-neutral-950 rounded-xl text-sm font-mono font-bold text-neutral-950 focus:outline-none"
+                      />
+                      <p className="text-[11px] text-neutral-500 mt-2">
+                        Otomatis memotong gaji capster yang berstatus Terlambat (lewat {studioSettings.attendanceStartTime} WIB):{" "}
+                        <strong className="text-neutral-900">10:11–11:59</strong> (1x = Rp {studioSettings.latePenaltyPerBlock.toLocaleString("id-ID")}),{" "}
+                        <strong className="text-neutral-900">12:00–14:59</strong> (2x = Rp {(studioSettings.latePenaltyPerBlock * 2).toLocaleString("id-ID")}),{" "}
+                        <strong className="text-neutral-900">15:00–17:59</strong> (3x = Rp {(studioSettings.latePenaltyPerBlock * 3).toLocaleString("id-ID")}), dst. setiap 3 jam. Isi 0 untuk menonaktifkan.
+                      </p>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -9736,6 +9863,12 @@ export default function AdminDashboardPage() {
                   <span>-Rp {(selectedPayrollSlip.absenceDeduction || 0).toLocaleString("id-ID")}</span>
                 </div>
               )}
+              {(selectedPayrollSlip.lateDeduction || 0) > 0 && (
+                <div className="flex justify-between text-rose-600 font-medium">
+                  <span>Potongan Keterlambatan ({selectedPayrollSlip.lateDaysCount || 0} hari • {selectedPayrollSlip.lateTotalBlocks || 0} blok):</span>
+                  <span>-Rp {(selectedPayrollSlip.lateDeduction || 0).toLocaleString("id-ID")}</span>
+                </div>
+              )}
             </div>
 
             {/* Total Take Home Pay */}
@@ -9748,7 +9881,8 @@ export default function AdminDashboardPage() {
                     selectedPayrollSlip.basePayTotal +
                       selectedPayrollSlip.totalCommission -
                       selectedPayrollSlip.kasbonDeduction -
-                      (selectedPayrollSlip.absenceDeduction || 0)
+                      (selectedPayrollSlip.absenceDeduction || 0) -
+                      (selectedPayrollSlip.lateDeduction || 0)
                   ).toLocaleString("id-ID")}
                 </span>
               </div>
@@ -10020,6 +10154,7 @@ export default function AdminDashboardPage() {
                     <th className="p-2.5 text-right">Produk</th>
                     <th className="p-2.5 text-right">Kasbon</th>
                     <th className="p-2.5 text-right">Pot. Libur</th>
+                    <th className="p-2.5 text-right">Pot. Telat</th>
                     <th className="p-2.5 text-right">Take Home Pay</th>
                     <th className="p-2.5 text-center">Status</th>
                   </tr>
@@ -10027,7 +10162,7 @@ export default function AdminDashboardPage() {
                 <tbody className="divide-y-2 divide-neutral-200">
                   {payrollComputedRows.length === 0 ? (
                     <tr>
-                      <td colSpan={11} className="p-6 text-center text-neutral-500">
+                      <td colSpan={12} className="p-6 text-center text-neutral-500">
                         Belum ada data capster terdaftar untuk direkap.
                       </td>
                     </tr>
@@ -10045,6 +10180,7 @@ export default function AdminDashboardPage() {
                         <td className="p-2.5 text-right text-emerald-700 whitespace-nowrap">Rp {row.prodComm.toLocaleString("id-ID")}</td>
                         <td className="p-2.5 text-right text-rose-600 whitespace-nowrap">-Rp {row.approvedKasbon.toLocaleString("id-ID")}</td>
                         <td className="p-2.5 text-right text-rose-600 whitespace-nowrap">-Rp {row.absenceDeduction.toLocaleString("id-ID")}</td>
+                        <td className="p-2.5 text-right text-rose-600 whitespace-nowrap">-Rp {row.lateDeduction.toLocaleString("id-ID")}</td>
                         <td className="p-2.5 text-right font-bold text-emerald-700 whitespace-nowrap">Rp {row.takeHomePay.toLocaleString("id-ID")}</td>
                         <td className="p-2.5 text-center whitespace-nowrap">
                           {row.paidRecord ? (
@@ -10082,6 +10218,9 @@ export default function AdminDashboardPage() {
                       </td>
                       <td className="p-2.5 text-right text-rose-600 whitespace-nowrap">
                         -Rp {payrollComputedRows.reduce((s, r) => s + r.absenceDeduction, 0).toLocaleString("id-ID")}
+                      </td>
+                      <td className="p-2.5 text-right text-rose-600 whitespace-nowrap">
+                        -Rp {payrollComputedRows.reduce((s, r) => s + r.lateDeduction, 0).toLocaleString("id-ID")}
                       </td>
                       <td className="p-2.5 text-right text-emerald-700 whitespace-nowrap">
                         Rp {payrollComputedRows.reduce((s, r) => s + r.takeHomePay, 0).toLocaleString("id-ID")}

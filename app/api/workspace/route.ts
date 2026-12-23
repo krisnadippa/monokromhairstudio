@@ -141,7 +141,7 @@ export async function GET() {
     const monthlyLeaveLimit = Math.max(0, Number(settingsRows[0]?.monthly_leave_limit ?? 4));
     const absencePenaltyPerDay = Math.max(0, Number(settingsRows[0]?.absence_penalty_per_day ?? 50000));
     const accumulateLeaveEnabled = settingsRows[0]?.accumulate_leave_enabled !== false;
-    const latePenaltyPerBlock = Math.max(0, Number(settingsRows[0]?.late_penalty_per_block ?? 25000));
+    const latePenaltyPercent = Math.max(0, Math.min(100, Number(settingsRows[0]?.late_penalty_percent ?? 25)));
     const diagnosticsHeartbeatEnabled = settingsRows[0]?.diagnostics_heartbeat_enabled !== false;
     const [startH, startM] = attendanceStartTime.split(":").map(Number);
     const [endH, endM] = attendanceEndTime.split(":").map(Number);
@@ -400,7 +400,7 @@ export async function GET() {
         monthlyLeaveLimit,
         absencePenaltyPerDay,
         accumulateLeaveEnabled,
-        latePenaltyPerBlock,
+        latePenaltyPercent,
         diagnosticsHeartbeatEnabled,
       },
     },

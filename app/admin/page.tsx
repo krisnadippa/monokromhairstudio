@@ -393,7 +393,7 @@ export default function AdminDashboardPage() {
     monthlyLeaveLimit: number;
     absencePenaltyPerDay: number;
     accumulateLeaveEnabled: boolean;
-    latePenaltyPerBlock: number;
+    latePenaltyPercent: number;
     diagnosticsHeartbeatEnabled: boolean;
   }>({
     attendanceStartTime: "10:00",
@@ -405,7 +405,7 @@ export default function AdminDashboardPage() {
     monthlyLeaveLimit: 4,
     absencePenaltyPerDay: 50000,
     accumulateLeaveEnabled: true,
-    latePenaltyPerBlock: 25000,
+    latePenaltyPercent: 25,
     diagnosticsHeartbeatEnabled: true,
   });
   const [lastSavedStudioSettings, setLastSavedStudioSettings] = useState(studioSettings);
@@ -448,7 +448,7 @@ export default function AdminDashboardPage() {
         studioSettings.monthlyLeaveLimit !== lastSavedStudioSettings.monthlyLeaveLimit ||
         studioSettings.absencePenaltyPerDay !== lastSavedStudioSettings.absencePenaltyPerDay ||
         studioSettings.accumulateLeaveEnabled !== lastSavedStudioSettings.accumulateLeaveEnabled ||
-        studioSettings.latePenaltyPerBlock !== lastSavedStudioSettings.latePenaltyPerBlock
+        studioSettings.latePenaltyPercent !== lastSavedStudioSettings.latePenaltyPercent
       ) {
         changedParts.push("Jatah Libur & Potongan");
       }
@@ -2787,11 +2787,7 @@ export default function AdminDashboardPage() {
     const clockInMin = parseMin(clockInStr);
     const startMin = parseMin(startTimeStr);
     if (clockInMin === null || startMin === null || clockInMin <= startMin) return 0;
-    if (startMin < 12 * 60) {
-      if (clockInMin < 12 * 60) return 1;
-      return 2 + Math.floor((clockInMin - 12 * 60) / 180);
-    }
-    return 1 + Math.floor((clockInMin - startMin) / 180);
+    return Math.ceil((clockInMin - startMin) / 180);
   };
 
   const payrollComputedRows = registeredCapsters
@@ -2890,7 +2886,7 @@ export default function AdminDashboardPage() {
       const monthlyLeaveLimit = Math.max(0, studioSettings.monthlyLeaveLimit ?? 4);
       const absencePenaltyPerDay = Math.max(0, studioSettings.absencePenaltyPerDay ?? 50000);
       const accumulateLeaveEnabled = studioSettings.accumulateLeaveEnabled !== false;
-      const latePenaltyPerBlock = Math.max(0, studioSettings.latePenaltyPerBlock ?? 25000);
+      const latePenaltyPercent = Math.max(0, Math.min(100, studioSettings.latePenaltyPercent ?? 25));
 
       let carriedOverLeave = 0;
       if (accumulateLeaveEnabled) {
@@ -2931,10 +2927,9 @@ export default function AdminDashboardPage() {
       });
       const lateDaysCount = lateRecordsByDate.size;
       const lateTotalBlocks = Array.from(lateRecordsByDate.values()).reduce((sum, b) => sum + b, 0);
-      const lateDeduction = lateTotalBlocks * latePenaltyPerBlock;
-
       const totalBasePay = c.baseMonthlyPay || 0;
-      const baseDaily = Math.round(totalBasePay / 26);
+      const baseDaily = Math.round(totalBasePay / 30);
+      const lateDeduction = Math.round(((totalBasePay / 30) * (latePenaltyPercent / 100)) * lateTotalBlocks);
       const basePayNet = Math.max(0, totalBasePay - absenceDeduction - lateDeduction);
       const takeHomePay = Math.max(0, basePayNet + totalComm - approvedKasbon);
       const paidRecord = payrollPayments.find(
@@ -7540,27 +7535,28 @@ export default function AdminDashboardPage() {
 
                     <div className="p-4 bg-neutral-50 border-2 border-neutral-950 rounded-xl">
                       <label className="block text-[11px] uppercase tracking-wider font-bold text-neutral-800 mb-1.5">
-                        Potongan Keterlambatan Masuk (Rp per Blok / Kelipatan 3 Jam)
+                        Potongan Keterlambatan Masuk (% dari Gaji Harian per 3 Jam)
                       </label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={formatRibuan(studioSettings.latePenaltyPerBlock)}
-                        onChange={(e) =>
-                          setStudioSettings((prev) => ({
-                            ...prev,
-                            latePenaltyPerBlock: parseRibuan(e.target.value),
-                          }))
-                        }
-                        placeholder="25.000"
-                        required
-                        className="w-full sm:w-1/2 px-3.5 py-2.5 bg-white border-2 border-neutral-950 rounded-xl text-sm font-mono font-bold text-neutral-950 focus:outline-none"
-                      />
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={studioSettings.latePenaltyPercent}
+                          onChange={(e) =>
+                            setStudioSettings((prev) => ({
+                              ...prev,
+                              latePenaltyPercent: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                            }))
+                          }
+                          required
+                          className="w-full sm:w-40 px-3.5 py-2.5 bg-white border-2 border-neutral-950 rounded-xl text-sm font-mono font-bold text-neutral-950 focus:outline-none"
+                        />
+                        <span className="text-sm font-bold text-neutral-800">% / blok</span>
+                      </div>
                       <p className="text-[11px] text-neutral-500 mt-2">
-                        Otomatis memotong gaji capster yang berstatus Terlambat (lewat {studioSettings.attendanceStartTime} WIB):{" "}
-                        <strong className="text-neutral-900">10:11–11:59</strong> (1x = Rp {studioSettings.latePenaltyPerBlock.toLocaleString("id-ID")}),{" "}
-                        <strong className="text-neutral-900">12:00–14:59</strong> (2x = Rp {(studioSettings.latePenaltyPerBlock * 2).toLocaleString("id-ID")}),{" "}
-                        <strong className="text-neutral-900">15:00–17:59</strong> (3x = Rp {(studioSettings.latePenaltyPerBlock * 3).toLocaleString("id-ID")}), dst. setiap 3 jam. Isi 0 untuk menonaktifkan.
+                        Gaji harian dihitung dari <strong className="text-neutral-900">Gaji Pokok ÷ 30</strong>. Setiap kelipatan <strong className="text-neutral-900">3 jam</strong> terlambat lewat {studioSettings.attendanceStartTime} WIB dipotong{" "}
+                        <strong className="text-neutral-900">{studioSettings.latePenaltyPercent}%</strong> gaji harian (0–3 jam = {studioSettings.latePenaltyPercent}%, &gt;3–6 jam = {studioSettings.latePenaltyPercent * 2}%, &gt;6–9 jam = {studioSettings.latePenaltyPercent * 3}%, dst). Isi 0 untuk menonaktifkan.
                       </p>
                     </div>
 

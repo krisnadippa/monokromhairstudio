@@ -14,6 +14,7 @@ export interface SessionPayload {
 }
 
 export const SESSION_COOKIE_NAME = "monokrom_session";
+export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 365; // 365 days (within Chrome's 400-day cookie cap)
 
 const globalForAuth = globalThis as unknown as { __monokromDevAuthSecret?: string };
 
@@ -71,7 +72,7 @@ export function verifyPassword(password: string, storedHash: string): boolean {
 export function signSessionToken(payload: Omit<SessionPayload, "exp">): string {
   const fullPayload: SessionPayload = {
     ...payload,
-    exp: Date.now() + 1000 * 60 * 60 * 24 * 7, // 7 days
+    exp: Date.now() + SESSION_MAX_AGE_SECONDS * 1000,
   };
   const data = Buffer.from(JSON.stringify(fullPayload)).toString("base64url");
   const sig = crypto

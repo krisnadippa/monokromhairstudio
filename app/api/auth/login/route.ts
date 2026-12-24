@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import {
   SESSION_COOKIE_NAME,
+  SESSION_MAX_AGE_SECONDS,
   getSessionCookieOptions,
   safeCompare,
   signSessionToken,
@@ -106,7 +107,7 @@ export async function POST(req: Request) {
         user: matchedAdmin.session,
         message: "Login Success",
       });
-      res.cookies.set(SESSION_COOKIE_NAME, token, getSessionCookieOptions(60 * 60 * 24 * 7));
+      res.cookies.set(SESSION_COOKIE_NAME, token, getSessionCookieOptions(SESSION_MAX_AGE_SECONDS));
       return res;
     }
 
@@ -142,7 +143,7 @@ export async function POST(req: Request) {
             user: capSession,
             message: "Login Success",
           });
-          res.cookies.set(SESSION_COOKIE_NAME, token, getSessionCookieOptions(60 * 60 * 24 * 7));
+          res.cookies.set(SESSION_COOKIE_NAME, token, getSessionCookieOptions(SESSION_MAX_AGE_SECONDS));
           return res;
         }
       }

@@ -934,6 +934,14 @@ export default function AdminDashboardPage() {
       }
 
       if (!res.ok) {
+        if ((res.status === 401 || res.status === 403) && resData.error === "Unauthorized") {
+          showToast("Sesi login habis atau tidak valid. Silakan login ulang...", "error");
+          setTimeout(() => {
+            localStorage.removeItem("monokrom_admin_user");
+            router.replace("/login");
+          }, 1200);
+          return;
+        }
         if (res.status >= 500) {
           reportClientDiagnostic({
             errorCode: "POS-API-001",

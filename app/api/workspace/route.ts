@@ -143,6 +143,22 @@ export async function GET() {
     const accumulateLeaveEnabled = settingsRows[0]?.accumulate_leave_enabled !== false;
     const latePenaltyPercent = Math.max(0, Math.min(100, Number(settingsRows[0]?.late_penalty_percent ?? 25)));
     const diagnosticsHeartbeatEnabled = settingsRows[0]?.diagnostics_heartbeat_enabled !== false;
+    let closedDates: string[] = [];
+    try {
+      const rawClosed = settingsRows[0]?.closed_dates;
+      const parsedClosed = Array.isArray(rawClosed)
+        ? rawClosed
+        : typeof rawClosed === "string" && rawClosed.trim()
+        ? JSON.parse(rawClosed)
+        : [];
+      if (Array.isArray(parsedClosed)) {
+        closedDates = Array.from(
+          new Set(parsedClosed.map((d) => String(d || "").trim()).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))
+        ).sort();
+      }
+    } catch {
+      closedDates = [];
+    }
     const [startH, startM] = attendanceStartTime.split(":").map(Number);
     const [endH, endM] = attendanceEndTime.split(":").map(Number);
     const startTotalMin = (startH || 10) * 60 + (startM || 0);
@@ -402,6 +418,7 @@ export async function GET() {
         accumulateLeaveEnabled,
         latePenaltyPercent,
         diagnosticsHeartbeatEnabled,
+        closedDates,
       },
     },
     {

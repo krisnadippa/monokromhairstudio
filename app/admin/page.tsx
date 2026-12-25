@@ -395,6 +395,7 @@ export default function AdminDashboardPage() {
     accumulateLeaveEnabled: boolean;
     latePenaltyPercent: number;
     diagnosticsHeartbeatEnabled: boolean;
+    closedDates: string[];
   }>({
     attendanceStartTime: "10:00",
     attendanceEndTime: "21:00",
@@ -407,7 +408,9 @@ export default function AdminDashboardPage() {
     accumulateLeaveEnabled: true,
     latePenaltyPercent: 25,
     diagnosticsHeartbeatEnabled: true,
+    closedDates: [],
   });
+  const [newClosedDateInput, setNewClosedDateInput] = useState("");
   const [lastSavedStudioSettings, setLastSavedStudioSettings] = useState(studioSettings);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
 
@@ -451,6 +454,12 @@ export default function AdminDashboardPage() {
         studioSettings.latePenaltyPercent !== lastSavedStudioSettings.latePenaltyPercent
       ) {
         changedParts.push("Jatah Libur & Potongan");
+      }
+      if (
+        JSON.stringify(studioSettings.closedDates || []) !==
+        JSON.stringify(lastSavedStudioSettings.closedDates || [])
+      ) {
+        changedParts.push("Hari Libur Studio");
       }
 
       const nextSaved = data.settings || studioSettings;
@@ -2890,7 +2899,18 @@ export default function AdminDashboardPage() {
           : payrollPeriodYm < currentWibYm
           ? new Date(payrollSelectedYear, payrollSelectedMonth, 0).getDate()
           : 0;
-      const absentDaysThisMonth = Math.max(0, elapsedDaysInSelectedMonth - presentThisMonth);
+      const closedDatesSet = new Set(studioSettings.closedDates || []);
+      const countAbsentDays = (ym: string, maxDay: number, presentSet: Set<string>) => {
+        let absent = 0;
+        for (let d = 1; d <= maxDay; d++) {
+          const ymd = `${ym}-${String(d).padStart(2, "0")}`;
+          if (!closedDatesSet.has(ymd) && !presentSet.has(ymd)) {
+            absent++;
+          }
+        }
+        return absent;
+      };
+      const absentDaysThisMonth = countAbsentDays(payrollPeriodYm, elapsedDaysInSelectedMonth, presentDatesSet);
       const monthlyLeaveLimit = Math.max(0, studioSettings.monthlyLeaveLimit ?? 4);
       const absencePenaltyPerDay = Math.max(0, studioSettings.absencePenaltyPerDay ?? 50000);
       const accumulateLeaveEnabled = studioSettings.accumulateLeaveEnabled !== false;
@@ -2909,8 +2929,8 @@ export default function AdminDashboardPage() {
             ym === currentWibYm
               ? wibNowPayroll.getUTCDate()
               : new Date(py, pm, 0).getDate();
-          const presentPrior = presentDatesByMonth.get(ym)?.size || 0;
-          const absentPrior = Math.max(0, daysInPriorMonth - presentPrior);
+          const priorPresentSet = presentDatesByMonth.get(ym) || new Set<string>();
+          const absentPrior = countAbsentDays(ym, daysInPriorMonth, priorPresentSet);
           const limitPrior = monthlyLeaveLimit + carry;
           carry = Math.max(0, limitPrior - absentPrior);
         }
@@ -7566,6 +7586,81 @@ export default function AdminDashboardPage() {
                         Gaji harian dihitung dari <strong className="text-neutral-900">Gaji Pokok ÷ 30</strong>. Setiap kelipatan <strong className="text-neutral-900">3 jam</strong> terlambat lewat {studioSettings.attendanceStartTime} WIB dipotong{" "}
                         <strong className="text-neutral-900">{studioSettings.latePenaltyPercent}%</strong> gaji harian (0–3 jam = {studioSettings.latePenaltyPercent}%, &gt;3–6 jam = {studioSettings.latePenaltyPercent * 2}%, &gt;6–9 jam = {studioSettings.latePenaltyPercent * 3}%, dst). Isi 0 untuk menonaktifkan.
                       </p>
+                    </div>
+
+                    <div className="p-4 bg-neutral-50 border-2 border-neutral-950 rounded-xl space-y-3">
+                      <div>
+                        <label className="block text-[11px] uppercase tracking-wider font-bold text-neutral-800">
+                          Jadwal Tutup / Libur Barbershop
+                        </label>
+                        <p className="text-[11px] text-neutral-500 mt-0.5">
+                          Pada tanggal yang ditandai tutup/libur, customer tidak bisa melakukan booking dan capster tidak dikenakan hitungan tidak absen / potongan hari libur.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="date"
+                          value={newClosedDateInput}
+                          onChange={(e) => setNewClosedDateInput(e.target.value)}
+                          className="px-3 py-2 bg-white border-2 border-neutral-950 rounded-xl text-xs font-mono font-bold text-neutral-950 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!newClosedDateInput) return;
+                            setStudioSettings((prev) => ({
+                              ...prev,
+                              closedDates: Array.from(new Set([...(prev.closedDates || []), newClosedDateInput])).sort(),
+                            }));
+                            setNewClosedDateInput("");
+                          }}
+                          className="px-3.5 py-2 bg-neutral-950 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold cursor-pointer"
+                        >
+                          + Tambah Tanggal Libur
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const todayYmd = getWibYmdOffset(0);
+                            setStudioSettings((prev) => ({
+                              ...prev,
+                              closedDates: Array.from(new Set([...(prev.closedDates || []), todayYmd])).sort(),
+                            }));
+                          }}
+                          className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold cursor-pointer"
+                        >
+                          Tutup Hari Ini
+                        </button>
+                      </div>
+                      {(studioSettings.closedDates || []).length > 0 ? (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          {(studioSettings.closedDates || []).map((dStr) => (
+                            <span
+                              key={dStr}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-100 text-rose-900 border border-rose-300 text-xs font-mono font-bold"
+                            >
+                              {dStr}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setStudioSettings((prev) => ({
+                                    ...prev,
+                                    closedDates: (prev.closedDates || []).filter((x) => x !== dStr),
+                                  }))
+                                }
+                                title="Hapus tanggal libur"
+                                className="text-rose-700 hover:text-rose-950 font-bold cursor-pointer"
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-neutral-400 italic">
+                          Belum ada tanggal tutup/libur yang dijadwalkan.
+                        </p>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

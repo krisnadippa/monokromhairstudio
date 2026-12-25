@@ -9,6 +9,26 @@ function normalizeWaDigits(raw: unknown): string {
   return digits.startsWith("0") ? `62${digits.slice(1)}` : digits;
 }
 
+function parseClosedDates(raw: unknown): string[] {
+  let arr: unknown[] = [];
+  if (Array.isArray(raw)) {
+    arr = raw;
+  } else if (typeof raw === "string" && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) arr = parsed;
+    } catch {
+      arr = raw.split(",");
+    }
+  }
+  const valid = new Set<string>();
+  for (const item of arr) {
+    const s = String(item || "").trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) valid.add(s);
+  }
+  return Array.from(valid).sort();
+}
+
 export async function GET() {
   try {
     const sql = getDb();
@@ -33,6 +53,7 @@ export async function GET() {
         accumulateLeaveEnabled: row?.accumulate_leave_enabled !== false,
         latePenaltyPercent: Math.max(0, Math.min(100, Number(row?.late_penalty_percent ?? 25))),
         diagnosticsHeartbeatEnabled: row?.diagnostics_heartbeat_enabled !== false,
+        closedDates: parseClosedDates(row?.closed_dates),
       },
     });
   } catch (err) {
@@ -51,6 +72,7 @@ export async function GET() {
         accumulateLeaveEnabled: true,
         latePenaltyPercent: 25,
         diagnosticsHeartbeatEnabled: true,
+        closedDates: [],
       },
     });
   }
@@ -82,6 +104,8 @@ export async function POST(req: Request) {
     const accumulateLeaveEnabled = body.accumulateLeaveEnabled !== false;
     const latePenaltyPercent = Math.max(0, Math.min(100, Math.round(Number(body.latePenaltyPercent ?? 25))));
     const diagnosticsHeartbeatEnabled = body.diagnosticsHeartbeatEnabled !== false;
+    const closedDates = parseClosedDates(body.closedDates);
+    const closedDatesJson = JSON.stringify(closedDates);
 
     if (!/^\d{2}:\d{2}$/.test(startTime) || !/^\d{2}:\d{2}$/.test(endTime)) {
       return NextResponse.json({ ok: false, error: "Format jam harus HH:MM (contoh: 10:00)." }, { status: 400 });
@@ -113,8 +137,12 @@ export async function POST(req: Request) {
       ADD COLUMN IF NOT EXISTS late_penalty_percent INTEGER NOT NULL DEFAULT 25
     `;
     await sql`
-      INSERT INTO studio_settings (id, attendance_start_time, attendance_end_time, loyalty_target_cuts, max_kasbon_amount, whatsapp_cabang1, whatsapp_cabang2, monthly_leave_limit, absence_penalty_per_day, accumulate_leave_enabled, late_penalty_percent, diagnostics_heartbeat_enabled, updated_at)
-      VALUES ('default', ${startTime}, ${endTime}, ${loyaltyTargetCuts}, ${maxKasbonAmount}, ${whatsappCabang1}, ${whatsappCabang2}, ${monthlyLeaveLimit}, ${absencePenaltyPerDay}, ${accumulateLeaveEnabled}, ${latePenaltyPercent}, ${diagnosticsHeartbeatEnabled}, NOW())
+      ALTER TABLE studio_settings
+      ADD COLUMN IF NOT EXISTS closed_dates TEXT NOT NULL DEFAULT '[]'
+    `;
+    await sql`
+      INSERT INTO studio_settings (id, attendance_start_time, attendance_end_time, loyalty_target_cuts, max_kasbon_amount, whatsapp_cabang1, whatsapp_cabang2, monthly_leave_limit, absence_penalty_per_day, accumulate_leave_enabled, late_penalty_percent, diagnostics_heartbeat_enabled, closed_dates, updated_at)
+      VALUES ('default', ${startTime}, ${endTime}, ${loyaltyTargetCuts}, ${maxKasbonAmount}, ${whatsappCabang1}, ${whatsappCabang2}, ${monthlyLeaveLimit}, ${absencePenaltyPerDay}, ${accumulateLeaveEnabled}, ${latePenaltyPercent}, ${diagnosticsHeartbeatEnabled}, ${closedDatesJson}, NOW())
       ON CONFLICT (id) DO UPDATE SET
         attendance_start_time = EXCLUDED.attendance_start_time,
         attendance_end_time = EXCLUDED.attendance_end_time,
@@ -127,12 +155,13 @@ export async function POST(req: Request) {
         accumulate_leave_enabled = EXCLUDED.accumulate_leave_enabled,
         late_penalty_percent = EXCLUDED.late_penalty_percent,
         diagnostics_heartbeat_enabled = EXCLUDED.diagnostics_heartbeat_enabled,
+        closed_dates = EXCLUDED.closed_dates,
         updated_at = NOW()
     `;
 
     return NextResponse.json({
       ok: true,
-      settings: { attendanceStartTime: startTime, attendanceEndTime: endTime, loyaltyTargetCuts, maxKasbonAmount, whatsappCabang1, whatsappCabang2, monthlyLeaveLimit, absencePenaltyPerDay, accumulateLeaveEnabled, latePenaltyPercent, diagnosticsHeartbeatEnabled },
+      settings: { attendanceStartTime: startTime, attendanceEndTime: endTime, loyaltyTargetCuts, maxKasbonAmount, whatsappCabang1, whatsappCabang2, monthlyLeaveLimit, absencePenaltyPerDay, accumulateLeaveEnabled, latePenaltyPercent, diagnosticsHeartbeatEnabled, closedDates },
     });
   } catch (err) {
     console.error("POST /api/settings error:", err);

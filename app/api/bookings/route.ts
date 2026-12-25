@@ -98,6 +98,26 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "Tidak dapat membuat booking untuk tanggal yang sudah lewat." }, { status: 400 });
     }
 
+    // Reject dates marked as barbershop closed/holiday in studio_settings
+    try {
+      const sql = getDb();
+      const setRows = await sql`SELECT closed_dates FROM studio_settings WHERE id = 'default' LIMIT 1`;
+      const rawClosed = setRows[0]?.closed_dates;
+      const parsedClosed = Array.isArray(rawClosed)
+        ? rawClosed
+        : typeof rawClosed === "string" && rawClosed.trim()
+        ? JSON.parse(rawClosed)
+        : [];
+      if (Array.isArray(parsedClosed) && parsedClosed.includes(bookingDate)) {
+        return NextResponse.json(
+          { ok: false, error: "Maaf, barbershop sedang tutup/libur pada tanggal tersebut. Silakan pilih tanggal lain." },
+          { status: 400 }
+        );
+      }
+    } catch {
+      // Column/table may not exist yet; allow booking if not configured
+    }
+
     if (!/^\d{2}:\d{2}(\s*WIB)?$/.test(bookingTime)) {
       return NextResponse.json({ ok: false, error: "Format jam booking tidak valid." }, { status: 400 });
     }

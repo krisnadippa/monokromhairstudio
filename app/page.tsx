@@ -316,6 +316,7 @@ export default function LandingPage() {
   const [clientPhone, setClientPhone] = useState<string>("");
   const [clientNotes, setClientNotes] = useState<string>("");
   const [isUpdated, setIsUpdated] = useState<boolean>(false);
+  const [closedDates, setClosedDates] = useState<string[]>([]);
 
   // Reviews State
   const [reviewFilter, setReviewFilter] = useState<string>("all");
@@ -577,6 +578,9 @@ export default function LandingPage() {
               cabang1: String(d.settings.whatsappCabang1 || ""),
               cabang2: String(d.settings.whatsappCabang2 || ""),
             });
+            if (Array.isArray(d.settings.closedDates)) {
+              setClosedDates(d.settings.closedDates);
+            }
           }
         }
 
@@ -777,6 +781,10 @@ export default function LandingPage() {
 
   const handleBookingSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (selectedDate && closedDates.includes(selectedDate)) {
+      alert("Maaf, Monokrom Hair Studio sedang tutup/libur pada tanggal tersebut. Silakan pilih tanggal lain.");
+      return;
+    }
     if (isSlotTooSoon(selectedTime)) {
       alert("Booking hari ini minimal 2 jam dari waktu sekarang. Silakan pilih slot jam lain atau tanggal besok.");
       return;
@@ -1512,13 +1520,16 @@ export default function LandingPage() {
                                 for (let d = 1; d <= daysInMonth; d++) {
                                   const dateVal = `${calendarYear}-${String(calendarMonth + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
                                   const isPast = todayStr ? dateVal < todayStr : false;
+                                  const isClosedDay = closedDates.includes(dateVal);
+                                  const isDisabledDate = isPast || isClosedDay;
                                   const isSelectedDate = selectedDate === dateVal;
                                   const isToday = todayStr === dateVal;
                                   cells.push(
                                     <button
                                       key={dateVal}
                                       type="button"
-                                      disabled={isPast}
+                                      disabled={isDisabledDate}
+                                      title={isClosedDay ? "Studio Tutup / Libur" : undefined}
                                       onClick={() => {
                                         setSelectedDate(dateVal);
                                         setIsCalendarOpen(false);
@@ -1531,7 +1542,9 @@ export default function LandingPage() {
                                         triggerSummaryUpdate();
                                       }}
                                       className={`h-9 text-xs font-mono font-bold border transition-all flex items-center justify-center ${
-                                        isPast
+                                        isClosedDay
+                                          ? "bg-rose-50 text-rose-400 border-rose-200 line-through cursor-not-allowed"
+                                          : isPast
                                           ? "border-transparent text-neutral-300 cursor-not-allowed"
                                           : isSelectedDate
                                           ? "bg-neutral-950 text-white border-2 border-neutral-950 shadow-[2px_2px_0px_#525252] cursor-pointer"
@@ -1745,9 +1758,15 @@ export default function LandingPage() {
 
                   {/* Submit Button */}
                   <div className="mt-6">
+                    {selectedDate && closedDates.includes(selectedDate) && (
+                      <div className="mb-3 p-3 rounded-xl bg-rose-500/20 border border-rose-400 text-rose-200 text-xs font-semibold text-center">
+                        Barbershop sedang TUTUP / LIBUR pada tanggal {selectedDate}. Silakan pilih tanggal lain untuk booking.
+                      </div>
+                    )}
                     <button
                       type="submit"
-                      className="w-full py-4 bg-white text-neutral-900 rounded-xl text-xs sm:text-sm uppercase tracking-[0.25em] font-bold hover:bg-neutral-200 active:scale-95 transition-all shadow-[4px_4px_0px_#0a0a0a] cursor-pointer text-center flex items-center justify-center gap-2"
+                      disabled={Boolean(selectedDate && closedDates.includes(selectedDate))}
+                      className="w-full py-4 bg-white text-neutral-900 rounded-xl text-xs sm:text-sm uppercase tracking-[0.25em] font-bold hover:bg-neutral-200 active:scale-95 transition-all shadow-[4px_4px_0px_#0a0a0a] cursor-pointer text-center flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <span>KONFIRMASI VIA WHATSAPP</span>
                       <span>↗</span>

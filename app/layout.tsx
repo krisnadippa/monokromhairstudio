@@ -10,8 +10,8 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: "COMING SOON — MONOKROM HAIR STUDIO",
-  description: "Editorial Hair Artistry • Contemporary Aesthetics. Monokrom Hair Studio Opening Soon in Karawang.",
+  title: "Monokrom Hair Studio — Karawang",
+  description: "Editorial Hair Artistry • Contemporary Aesthetics. Booking & Layanan Resmi Monokrom Hair Studio Karawang (Syeh Quro & Telukjambe).",
   metadataBase: new URL("https://monokromhairstudio.com"),
   applicationName: "Monokrom Hair Studio",
   appleWebApp: {
@@ -30,8 +30,8 @@ export const metadata: Metadata = {
     ],
   },
   openGraph: {
-    title: "COMING SOON — MONOKROM HAIR STUDIO",
-    description: "Editorial Hair Artistry • Contemporary Aesthetics. Monokrom Hair Studio Opening Soon in Karawang.",
+    title: "Monokrom Hair Studio — Karawang",
+    description: "Editorial Hair Artistry • Contemporary Aesthetics. Booking & Layanan Resmi Monokrom Hair Studio Karawang (Syeh Quro & Telukjambe).",
     url: "https://monokromhairstudio.com",
     siteName: "MONOKROM HAIR STUDIO",
     images: [
@@ -47,8 +47,8 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "COMING SOON — MONOKROM HAIR STUDIO",
-    description: "Editorial Hair Artistry • Contemporary Aesthetics. Monokrom Hair Studio Opening Soon in Karawang.",
+    title: "Monokrom Hair Studio — Karawang",
+    description: "Editorial Hair Artistry • Contemporary Aesthetics. Booking & Layanan Resmi Monokrom Hair Studio Karawang (Syeh Quro & Telukjambe).",
     images: ["/images/monokromlogo.jpeg"],
   },
   other: {

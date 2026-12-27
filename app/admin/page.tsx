@@ -432,7 +432,7 @@ export default function AdminDashboardPage() {
     absencePenaltyPerDay: 50000,
     accumulateLeaveEnabled: true,
     latePenaltyPercent: 25,
-    diagnosticsHeartbeatEnabled: true,
+    diagnosticsHeartbeatEnabled: false,
     closedDates: [],
   });
   const [newClosedDateInput, setNewClosedDateInput] = useState("");

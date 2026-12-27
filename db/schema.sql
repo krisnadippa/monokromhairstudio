@@ -163,7 +163,7 @@ CREATE TABLE IF NOT EXISTS studio_settings (
   absence_penalty_per_day INTEGER NOT NULL DEFAULT 50000,
   accumulate_leave_enabled BOOLEAN NOT NULL DEFAULT TRUE,
   late_penalty_percent INTEGER NOT NULL DEFAULT 25,
-  diagnostics_heartbeat_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  diagnostics_heartbeat_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   closed_dates TEXT NOT NULL DEFAULT '[]',
   updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );

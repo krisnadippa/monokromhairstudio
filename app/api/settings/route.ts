@@ -52,7 +52,7 @@ export async function GET() {
         absencePenaltyPerDay: Math.max(0, Number(row?.absence_penalty_per_day ?? 50000)),
         accumulateLeaveEnabled: row?.accumulate_leave_enabled !== false,
         latePenaltyPercent: Math.max(0, Math.min(100, Number(row?.late_penalty_percent ?? 25))),
-        diagnosticsHeartbeatEnabled: row?.diagnostics_heartbeat_enabled !== false,
+        diagnosticsHeartbeatEnabled: row?.diagnostics_heartbeat_enabled === true,
         closedDates: parseClosedDates(row?.closed_dates),
       },
     });
@@ -71,7 +71,7 @@ export async function GET() {
         absencePenaltyPerDay: 50000,
         accumulateLeaveEnabled: true,
         latePenaltyPercent: 25,
-        diagnosticsHeartbeatEnabled: true,
+        diagnosticsHeartbeatEnabled: false,
         closedDates: [],
       },
     });
@@ -103,7 +103,7 @@ export async function POST(req: Request) {
     const absencePenaltyPerDay = Math.max(0, Math.min(10000000, Math.round(Number(body.absencePenaltyPerDay ?? 50000))));
     const accumulateLeaveEnabled = body.accumulateLeaveEnabled !== false;
     const latePenaltyPercent = Math.max(0, Math.min(100, Math.round(Number(body.latePenaltyPercent ?? 25))));
-    const diagnosticsHeartbeatEnabled = body.diagnosticsHeartbeatEnabled !== false;
+    const diagnosticsHeartbeatEnabled = body.diagnosticsHeartbeatEnabled === true;
     const closedDates = parseClosedDates(body.closedDates);
     const closedDatesJson = JSON.stringify(closedDates);
 
@@ -126,7 +126,7 @@ export async function POST(req: Request) {
     `;
     await sql`
       ALTER TABLE studio_settings
-      ADD COLUMN IF NOT EXISTS diagnostics_heartbeat_enabled BOOLEAN NOT NULL DEFAULT TRUE
+      ADD COLUMN IF NOT EXISTS diagnostics_heartbeat_enabled BOOLEAN NOT NULL DEFAULT FALSE
     `;
     await sql`
       ALTER TABLE studio_settings

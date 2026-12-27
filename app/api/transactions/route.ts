@@ -6,6 +6,25 @@ import { readJsonWithLimit, verifyCsrfOrigin } from "@/lib/security";
 
 const ALLOWED_PAYMENT_METHODS = new Set(["QRIS", "Tunai", "Transfer"]);
 
+function parsePromoValidUntilYmd(raw: unknown): string | null {
+  const s = String(raw || "").trim();
+  if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const m = s.match(/(\d{1,2})\s+(Jan|Feb|Mar|Apr|Mei|Jun|Jul|Agu|Sep|Okt|Nov|Des)\s+(\d{4})/i);
+  if (!m) return null;
+  const months: Record<string, string> = {
+    jan: "01", feb: "02", mar: "03", apr: "04", mei: "05", jun: "06",
+    jul: "07", agu: "08", sep: "09", okt: "10", nov: "11", des: "12",
+  };
+  const mm = months[m[2].toLowerCase()];
+  if (!mm) return null;
+  return `${m[3]}-${mm}-${m[1].padStart(2, "0")}`;
+}
+
+function getTodayWibYmd(): string {
+  return new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
 export async function POST(req: Request) {
   if (!verifyCsrfOrigin(req)) {
     return NextResponse.json({ ok: false, error: "Forbidden origin." }, { status: 403 });
@@ -22,16 +41,19 @@ export async function POST(req: Request) {
     branchId?: unknown;
     customerName?: unknown;
     customerPhone?: unknown;
+    capsterId?: unknown;
     capsterName?: unknown;
     items?: unknown;
     promoCode?: unknown;
     redeemLoyaltyFree?: unknown;
     paymentMethod?: unknown;
     splitPayments?: unknown;
+    bookingId?: unknown;
   }>(req, 32768);
   if (!parsed.ok) return parsed.response;
 
   const body = parsed.data;
+  const bookingId = body.bookingId ? String(body.bookingId).trim().slice(0, 40) : null;
   const rawId = String(body.invoiceNo || body.id || "").trim();
   const id = /^INV-[A-Za-z0-9_-]{4,30}$/.test(rawId)
     ? rawId
@@ -54,7 +76,8 @@ export async function POST(req: Request) {
   const digitsPhone = rawPhone.replace(/\D/g, "");
   const customerPhone = digitsPhone.length >= 6 ? digitsPhone : rawPhone;
   const redeemLoyaltyFree = Boolean(body.redeemLoyaltyFree);
-  const capsterName = String(body.capsterName || "").trim().slice(0, 120);
+  const capsterIdInput = String(body.capsterId || "").trim().slice(0, 20);
+  const capsterNameInput = String(body.capsterName || "").trim().slice(0, 120);
   const promoCode = body.promoCode ? String(body.promoCode).trim().toUpperCase().slice(0, 40) : null;
   const rawPayment = String(body.paymentMethod || "QRIS").trim();
   const isSplitPayment = rawPayment === "Split";
@@ -123,6 +146,10 @@ export async function POST(req: Request) {
   const sortedProductIds = Array.from(productQtyMap.keys()).sort();
 
   const pool = getPool();
+  await pool.query("ALTER TABLE inventory ADD COLUMN IF NOT EXISTS cost_price INTEGER NOT NULL DEFAULT 0");
+  await pool.query(
+    "ALTER TABLE transactions ADD COLUMN IF NOT EXISTS capster_id VARCHAR(20), ADD COLUMN IF NOT EXISTS capster_commission INTEGER, ADD COLUMN IF NOT EXISTS commission_snapshot JSONB"
+  );
   const client = await pool.connect();
 
   try {
@@ -141,11 +168,67 @@ export async function POST(req: Request) {
       );
     }
 
+    // 1b. Lock & validate linked booking row (FOR UPDATE) before other locks to prevent concurrent double-checkout and deadlocks
+    if (bookingId) {
+      const bkgLockRes = await client.query(
+        `SELECT status
+         FROM bookings
+         WHERE id = $1 AND branch_id = $2
+         LIMIT 1
+         FOR UPDATE`,
+        [bookingId, branchId]
+      );
+      if (bkgLockRes.rows.length === 0) {
+        await client.query("ROLLBACK");
+        return NextResponse.json(
+          { ok: false, error: "Booking tidak ditemukan di cabang ini." },
+          { status: 409 }
+        );
+      }
+      const bkgStatus = String(bkgLockRes.rows[0].status || "");
+      if (!["Menunggu", "Terkonfirmasi", "Sedang Dilayani"].includes(bkgStatus)) {
+        await client.query("ROLLBACK");
+        return NextResponse.json(
+          { ok: false, error: `Booking sudah berstatus ${bkgStatus} dan tidak dapat di-checkout ulang.` },
+          { status: 409 }
+        );
+      }
+    }
+
+    // 1c. Validate active capster against branch_id and load commission rules for snapshot
+    const capRes = capsterIdInput
+      ? await client.query(
+          `SELECT id, name, branch_id, service_commission_rate, service_commission_type,
+                  product_commission_rate, product_commission_type, treatment_commissions
+           FROM capsters
+           WHERE UPPER(id) = UPPER($1) AND branch_id = $2
+           LIMIT 1`,
+          [capsterIdInput, branchId]
+        )
+      : await client.query(
+          `SELECT id, name, branch_id, service_commission_rate, service_commission_type,
+                  product_commission_rate, product_commission_type, treatment_commissions
+           FROM capsters
+           WHERE LOWER(name) = LOWER($1) AND branch_id = $2
+           LIMIT 1`,
+          [capsterNameInput, branchId]
+        );
+    if (capRes.rows.length === 0) {
+      await client.query("ROLLBACK");
+      return NextResponse.json(
+        { ok: false, error: "Capster tidak terdaftar atau tidak bertugas di cabang ini." },
+        { status: 400 }
+      );
+    }
+    const verifiedCapster = capRes.rows[0];
+    const capsterId = String(verifiedCapster.id);
+    const capsterName = String(verifiedCapster.name);
+
     // 2. Lock inventory rows in deterministic sorted order (FOR UPDATE)
-    const invById = new Map<string, { id: string; name: string; stock: number; price: number }>();
+    const invById = new Map<string, { id: string; name: string; stock: number; price: number; costPrice: number }>();
     if (sortedProductIds.length > 0) {
       const invLockRes = await client.query(
-        `SELECT id, name, stock, price
+        `SELECT id, name, stock, price, COALESCE(cost_price, 0) AS cost_price
          FROM inventory
          WHERE id = ANY($1::text[]) AND branch_id = $2
          ORDER BY id ASC
@@ -158,6 +241,7 @@ export async function POST(req: Request) {
           name: String(row.name),
           stock: Number(row.stock) || 0,
           price: Math.max(0, Number(row.price) || 0),
+          costPrice: Math.max(0, Number(row.cost_price) || 0),
         });
       }
       for (const prodId of sortedProductIds) {
@@ -185,7 +269,7 @@ export async function POST(req: Request) {
     const pkgById = new Map(pkgRes.rows.map((p) => [String(p.id), p]));
     const pkgByName = new Map(pkgRes.rows.map((p) => [String(p.name).toLowerCase(), p]));
 
-    const verifiedItems: { id: string; name: string; price: number; quantity: number; type: "service" | "product" }[] = [];
+    const verifiedItems: { id: string; name: string; price: number; costPrice: number; quantity: number; type: "service" | "product" }[] = [];
     let subtotal = 0;
 
     for (const reqItem of requestedItems) {
@@ -196,6 +280,7 @@ export async function POST(req: Request) {
           id: inv.id,
           name: inv.name,
           price: inv.price,
+          costPrice: inv.costPrice,
           quantity: reqItem.quantity,
           type: "product",
         });
@@ -214,6 +299,7 @@ export async function POST(req: Request) {
           id: String(pkg.id),
           name: String(pkg.name),
           price: unitPrice,
+          costPrice: 0,
           quantity: reqItem.quantity,
           type: "service",
         });
@@ -226,7 +312,7 @@ export async function POST(req: Request) {
     let appliedPromoId: string | null = null;
     if (promoCode && promoCode !== "LOYALTY-6X-GRATIS" && promoCode !== "LOYALTY-GRATIS") {
       const promoRes = await client.query(
-        `SELECT id, code, type, discount_value, min_order, max_discount, branch_id, is_active
+        `SELECT id, code, type, discount_value, min_order, max_discount, branch_id, is_active, valid_until
          FROM promo_codes
          WHERE UPPER(code) = $1
          LIMIT 1
@@ -241,6 +327,14 @@ export async function POST(req: Request) {
       if (!promo.is_active) {
         await client.query("ROLLBACK");
         return NextResponse.json({ ok: false, error: "Kode promo sudah tidak aktif." }, { status: 400 });
+      }
+      const validUntilYmd = parsePromoValidUntilYmd(promo.valid_until);
+      if (validUntilYmd && getTodayWibYmd() > validUntilYmd) {
+        await client.query("ROLLBACK");
+        return NextResponse.json(
+          { ok: false, error: "Kode promo sudah kedaluwarsa (melewati masa berlaku)." },
+          { status: 409 }
+        );
       }
       if (promo.branch_id !== "all" && promo.branch_id !== branchId) {
         await client.query("ROLLBACK");
@@ -330,25 +424,97 @@ export async function POST(req: Request) {
       }
     }
 
+    // Compute authoritative capster commission snapshot at checkout time
+    const settingsTimeRes = await client.query(
+      "SELECT attendance_start_time, attendance_end_time FROM studio_settings WHERE id = 'default' LIMIT 1"
+    );
+    const startStr = String(settingsTimeRes.rows[0]?.attendance_start_time || "10:00");
+    const endStr = String(settingsTimeRes.rows[0]?.attendance_end_time || "21:00");
+    const [sH, sM] = startStr.split(":").map(Number);
+    const [eH, eM] = endStr.split(":").map(Number);
+    const startTotalMin = (sH || 10) * 60 + (sM || 0);
+    const endTotalMin = (eH || 21) * 60 + (eM || 0);
+    const nowWib = new Date(Date.now() + 7 * 60 * 60 * 1000);
+    const nowWibMin = nowWib.getUTCHours() * 60 + nowWib.getUTCMinutes();
+    const isOvertime = nowWibMin < startTotalMin || nowWibMin >= endTotalMin;
+
+    const treatRules: { serviceName: string; type: "percent" | "fixed"; value: number }[] = Array.isArray(
+      verifiedCapster.treatment_commissions
+    )
+      ? verifiedCapster.treatment_commissions
+      : typeof verifiedCapster.treatment_commissions === "string"
+      ? JSON.parse(verifiedCapster.treatment_commissions)
+      : [];
+    let treatmentComm = 0;
+    let productComm = 0;
+    let overtimeComm = 0;
+    const productRate = Number(verifiedCapster.product_commission_rate) || 0;
+    const productType = verifiedCapster.product_commission_type === "fixed" ? "fixed" : "percent";
+    const serviceRate = Number(verifiedCapster.service_commission_rate) || 0;
+    const serviceType = verifiedCapster.service_commission_type === "fixed" ? "fixed" : "percent";
+
+    for (const vItem of verifiedItems) {
+      if (vItem.type === "product") {
+        productComm +=
+          productType === "fixed"
+            ? productRate * vItem.quantity
+            : Math.round((vItem.price * vItem.quantity * productRate) / 100);
+      } else {
+        const itemLower = vItem.name.trim().toLowerCase();
+        const matchedTreat =
+          treatRules.find((r) => r.serviceName.trim().toLowerCase() === itemLower) ||
+          treatRules.find(
+            (r) =>
+              itemLower.includes(r.serviceName.trim().toLowerCase()) ||
+              r.serviceName.trim().toLowerCase().includes(itemLower)
+          );
+        if (matchedTreat) {
+          treatmentComm +=
+            matchedTreat.type === "fixed"
+              ? (Number(matchedTreat.value) || 0) * vItem.quantity
+              : Math.round((vItem.price * vItem.quantity * (Number(matchedTreat.value) || 0)) / 100);
+        }
+      }
+    }
+    if (isOvertime) {
+      overtimeComm =
+        serviceType === "fixed" ? serviceRate : Math.round((totalAmount * serviceRate) / 100);
+    }
+    const capsterCommission = treatmentComm + productComm + overtimeComm;
+    const commissionSnapshot = {
+      treatment: treatmentComm,
+      product: productComm,
+      overtime: overtimeComm,
+      total: capsterCommission,
+      serviceRate,
+      serviceType,
+      productRate,
+      productType,
+    };
+
     // 6. Execute writes atomically inside the locked transaction
     await client.query(
       `INSERT INTO transactions (
-        id, invoice_no, branch_id, branch_name, customer_name, capster_name,
-        items, total_amount, discount_amount, promo_code, payment_method, status
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12)`,
+        id, invoice_no, branch_id, branch_name, customer_name, capster_id, capster_name,
+        items, total_amount, discount_amount, promo_code, payment_method, status,
+        capster_commission, commission_snapshot
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13, $14, $15::jsonb)`,
       [
         id,
         invoiceNo,
         branchId,
         branchName,
         customerName,
+        capsterId,
         capsterName,
         JSON.stringify(
-          verifiedItems.map(({ id: itemId, name, price, quantity }) => ({
+          verifiedItems.map(({ id: itemId, name, price, costPrice, quantity, type }) => ({
             id: itemId,
             name,
             price,
+            costPrice,
             quantity,
+            type,
           }))
         ),
         totalAmount,
@@ -356,6 +522,8 @@ export async function POST(req: Request) {
         appliedPromoCode,
         paymentMethod,
         status,
+        capsterCommission,
+        JSON.stringify(commissionSnapshot),
       ]
     );
 
@@ -414,16 +582,38 @@ export async function POST(req: Request) {
       }
     }
 
+    let completedBookingId: string | null = null;
+    if (bookingId) {
+      const bkgUpdRes = await client.query(
+        `UPDATE bookings
+         SET status = 'Selesai'
+         WHERE id = $1
+           AND branch_id = $2
+           AND status IN ('Menunggu', 'Terkonfirmasi', 'Sedang Dilayani')
+         RETURNING id`,
+        [bookingId, branchId]
+      );
+      if (bkgUpdRes.rowCount !== 1) {
+        throw new Error(`Concurrent booking completion failure for ${bookingId}`);
+      }
+      completedBookingId = String(bkgUpdRes.rows[0].id);
+    }
+
     await client.query("COMMIT");
 
     return NextResponse.json({
       ok: true,
       id,
       invoiceNo,
+      capsterId,
+      capsterName,
+      capsterCommission,
+      commissionSnapshot,
       totalAmount,
       discountAmount: totalDiscount,
       paymentMethod,
       promoCode: appliedPromoCode,
+      completedBookingId,
       items: verifiedItems,
     });
   } catch (err) {

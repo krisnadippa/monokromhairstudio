@@ -1,4 +1,4 @@
--- Monokrom Hair Studio — Neon PostgreSQL Schema
+-- Monokrom Hair Studio — Complete PostgreSQL Schema (Neon & Local PostgreSQL)
 
 CREATE TABLE IF NOT EXISTS capsters (
   id VARCHAR(20) PRIMARY KEY,
@@ -57,7 +57,10 @@ CREATE TABLE IF NOT EXISTS transactions (
   branch_id VARCHAR(20) NOT NULL,
   branch_name VARCHAR(120) NOT NULL,
   customer_name VARCHAR(120) NOT NULL,
+  capster_id VARCHAR(20),
   capster_name VARCHAR(120) NOT NULL,
+  capster_commission INTEGER,
+  commission_snapshot JSONB,
   items JSONB NOT NULL,
   total_amount INTEGER NOT NULL,
   discount_amount INTEGER DEFAULT 0,
@@ -66,6 +69,11 @@ CREATE TABLE IF NOT EXISTS transactions (
   status VARCHAR(20) NOT NULL DEFAULT 'Lunas',
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
+
+ALTER TABLE transactions
+  ADD COLUMN IF NOT EXISTS capster_id VARCHAR(20),
+  ADD COLUMN IF NOT EXISTS capster_commission INTEGER,
+  ADD COLUMN IF NOT EXISTS commission_snapshot JSONB;
 
 CREATE TABLE IF NOT EXISTS attendance (
   id VARCHAR(30) PRIMARY KEY,
@@ -102,8 +110,12 @@ CREATE TABLE IF NOT EXISTS inventory (
   min_stock INTEGER NOT NULL DEFAULT 5,
   unit VARCHAR(30) NOT NULL,
   price INTEGER NOT NULL,
+  cost_price INTEGER NOT NULL DEFAULT 0,
   updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
+
+ALTER TABLE inventory
+  ADD COLUMN IF NOT EXISTS cost_price INTEGER NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS capster_reviews (
   id VARCHAR(30) PRIMARY KEY,
@@ -117,4 +129,106 @@ CREATE TABLE IF NOT EXISTS capster_reviews (
   comment TEXT NOT NULL,
   tags JSONB NOT NULL DEFAULT '[]'::jsonb,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS customers (
+  id VARCHAR(40) PRIMARY KEY,
+  name VARCHAR(120) NOT NULL,
+  phone VARCHAR(30) UNIQUE NOT NULL,
+  branch_id VARCHAR(20) NOT NULL DEFAULT 'cabang1',
+  stamps_count INTEGER NOT NULL DEFAULT 0,
+  total_spent INTEGER NOT NULL DEFAULT 0,
+  last_visit_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS packages (
+  id VARCHAR(30) PRIMARY KEY,
+  name VARCHAR(150) NOT NULL,
+  description TEXT,
+  duration VARCHAR(40) NOT NULL,
+  price INTEGER NOT NULL,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS studio_settings (
+  id VARCHAR(30) PRIMARY KEY,
+  attendance_start_time VARCHAR(10) NOT NULL DEFAULT '10:00',
+  attendance_end_time VARCHAR(10) NOT NULL DEFAULT '21:00',
+  loyalty_target_cuts INTEGER NOT NULL DEFAULT 6,
+  max_kasbon_amount INTEGER NOT NULL DEFAULT 500000,
+  whatsapp_cabang1 VARCHAR(30) NOT NULL DEFAULT '',
+  whatsapp_cabang2 VARCHAR(30) NOT NULL DEFAULT '',
+  monthly_leave_limit INTEGER NOT NULL DEFAULT 4,
+  absence_penalty_per_day INTEGER NOT NULL DEFAULT 50000,
+  accumulate_leave_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  late_penalty_percent INTEGER NOT NULL DEFAULT 25,
+  diagnostics_heartbeat_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  closed_dates TEXT NOT NULL DEFAULT '[]',
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+INSERT INTO studio_settings (id) VALUES ('default') ON CONFLICT (id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS expenses (
+  id VARCHAR(40) PRIMARY KEY,
+  branch_id VARCHAR(20) NOT NULL,
+  branch_name VARCHAR(120) NOT NULL,
+  category VARCHAR(80) NOT NULL,
+  description TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  expense_date VARCHAR(20) NOT NULL,
+  created_by VARCHAR(60),
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS payroll_payments (
+  id VARCHAR(40) PRIMARY KEY,
+  capster_id VARCHAR(20) NOT NULL,
+  capster_name VARCHAR(120) NOT NULL,
+  branch_id VARCHAR(20) NOT NULL,
+  period_ym VARCHAR(10) NOT NULL,
+  base_pay_net INTEGER NOT NULL DEFAULT 0,
+  commission_total INTEGER NOT NULL DEFAULT 0,
+  total_paid INTEGER NOT NULL DEFAULT 0,
+  paid_by VARCHAR(60),
+  paid_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+  UNIQUE (capster_id, period_ym)
+);
+
+CREATE TABLE IF NOT EXISTS diagnostics_logs (
+  id VARCHAR(40) PRIMARY KEY,
+  dedup_key VARCHAR(64) UNIQUE NOT NULL,
+  error_code VARCHAR(40) NOT NULL,
+  message TEXT NOT NULL,
+  stack_trace TEXT,
+  user_id VARCHAR(60),
+  role VARCHAR(30),
+  branch_id VARCHAR(20),
+  route VARCHAR(120),
+  endpoint VARCHAR(120),
+  http_status INTEGER,
+  duration_ms INTEGER,
+  browser VARCHAR(60),
+  os VARCHAR(60),
+  app_version VARCHAR(30),
+  network_status VARCHAR(20),
+  correlation_id VARCHAR(60),
+  occurrence_count INTEGER NOT NULL DEFAULT 1,
+  first_seen_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+  last_seen_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS diagnostics_heartbeats (
+  session_key VARCHAR(100) PRIMARY KEY,
+  user_id VARCHAR(60),
+  role VARCHAR(30),
+  branch_id VARCHAR(20),
+  active_tab VARCHAR(40),
+  browser VARCHAR(60),
+  os VARCHAR(60),
+  network_status VARCHAR(20),
+  visibility_state VARCHAR(20),
+  status VARCHAR(20),
+  last_ping_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );

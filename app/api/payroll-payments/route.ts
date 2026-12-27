@@ -10,8 +10,11 @@ export async function POST(req: Request) {
   }
 
   const session = await getServerSession();
-  if (!session || session.role === "capster") {
-    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 403 });
+  if (!session || session.role !== "super_admin") {
+    return NextResponse.json(
+      { ok: false, error: "Hanya Super Admin yang dapat mencatat pembayaran payroll." },
+      { status: 403 }
+    );
   }
 
   const parsed = await readJsonWithLimit<{
@@ -43,10 +46,6 @@ export async function POST(req: Request) {
     }
     const cap = capRows[0];
     const branchId = String(cap.branch_id) === "cabang2" ? "cabang2" : "cabang1";
-
-    if (session.role === "branch_admin" && branchId !== (session.branch === "cabang2" ? "cabang2" : "cabang1")) {
-      return NextResponse.json({ ok: false, error: "Capster bukan dari cabang Anda." }, { status: 403 });
-    }
 
     const basePayNet = Math.max(0, Math.round(Number(body.basePayNet) || 0));
     const commissionTotal = Math.max(0, Math.round(Number(body.commissionTotal) || 0));
@@ -95,8 +94,11 @@ export async function DELETE(req: Request) {
   }
 
   const session = await getServerSession();
-  if (!session || session.role === "capster") {
-    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 403 });
+  if (!session || session.role !== "super_admin") {
+    return NextResponse.json(
+      { ok: false, error: "Hanya Super Admin yang dapat membatalkan pembayaran payroll." },
+      { status: 403 }
+    );
   }
 
   try {
@@ -108,10 +110,11 @@ export async function DELETE(req: Request) {
     }
 
     const sql = getDb();
-    const deleted =
-      session.role === "super_admin"
-        ? await sql`DELETE FROM payroll_payments WHERE UPPER(capster_id) = UPPER(${capsterId}) AND period_ym = ${periodYm} RETURNING capster_id`
-        : await sql`DELETE FROM payroll_payments WHERE UPPER(capster_id) = UPPER(${capsterId}) AND period_ym = ${periodYm} AND branch_id = ${session.branch === "cabang2" ? "cabang2" : "cabang1"} RETURNING capster_id`;
+    const deleted = await sql`
+      DELETE FROM payroll_payments
+      WHERE UPPER(capster_id) = UPPER(${capsterId}) AND period_ym = ${periodYm}
+      RETURNING capster_id
+    `;
 
     if (deleted.length === 0) {
       return NextResponse.json({ ok: false, error: "Data pembayaran tidak ditemukan." }, { status: 404 });

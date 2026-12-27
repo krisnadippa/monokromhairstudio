@@ -99,7 +99,42 @@ export async function POST(req: Request) {
     const clockOut = String(body.clockOut || "Belum").slice(0, 40);
     const status = body.status === "Terlambat" ? "Terlambat" : "Tepat Waktu";
     const date = String(body.date || "").slice(0, 60);
-    const photoUrl = body.photoUrl ? String(body.photoUrl) : null;
+    let photoUrl: string | null = null;
+    if (body.photoUrl !== undefined && body.photoUrl !== null && String(body.photoUrl).trim() !== "") {
+      const rawPhoto = String(body.photoUrl).trim();
+      const match = rawPhoto.match(/^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/i);
+      if (!match) {
+        return NextResponse.json(
+          { ok: false, error: "Format foto presensi harus berupa gambar JPEG, PNG, atau WebP." },
+          { status: 400 }
+        );
+      }
+      const b64Buf = Buffer.from(match[2], "base64");
+      if (b64Buf.length === 0 || b64Buf.length > 1_048_576) {
+        return NextResponse.json(
+          { ok: false, error: "Ukuran foto presensi maksimal 1 MB." },
+          { status: 400 }
+        );
+      }
+      const fmt = match[1].toLowerCase();
+      const isJpeg = b64Buf.length >= 3 && b64Buf[0] === 0xff && b64Buf[1] === 0xd8 && b64Buf[2] === 0xff;
+      const isPng = b64Buf.length >= 4 && b64Buf[0] === 0x89 && b64Buf[1] === 0x50 && b64Buf[2] === 0x4e && b64Buf[3] === 0x47;
+      const isWebp =
+        b64Buf.length >= 12 &&
+        b64Buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+        b64Buf.subarray(8, 12).toString("ascii") === "WEBP";
+      const validMagic =
+        ((fmt === "jpeg" || fmt === "jpg") && isJpeg) ||
+        (fmt === "png" && isPng) ||
+        (fmt === "webp" && isWebp);
+      if (!validMagic) {
+        return NextResponse.json(
+          { ok: false, error: "Isi file foto tidak cocok dengan tipe gambar yang diizinkan." },
+          { status: 400 }
+        );
+      }
+      photoUrl = rawPhoto;
+    }
     const lateMinutes = Math.max(0, Math.floor(Number(body.lateMinutes) || 0));
 
     await sql`

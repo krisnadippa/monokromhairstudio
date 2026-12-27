@@ -54,6 +54,7 @@ export interface BookingItem {
   status: "Menunggu" | "Terkonfirmasi" | "Sedang Dilayani" | "Selesai" | "Dibatalkan";
   notes?: string;
   createdAt: string;
+  createdAtIso?: string;
 }
 
 export interface RegisteredCapster {
@@ -89,10 +90,12 @@ export interface TransactionItem {
   branchId: "cabang1" | "cabang2";
   branchName: string;
   customerName: string;
+  capsterId?: string;
   capsterName: string;
-  items: { name: string; price: number; quantity: number }[];
+  items: { id?: string; name: string; price: number; costPrice?: number; quantity: number; type?: "service" | "product" }[];
   totalAmount: number;
   capsterCommission?: number;
+  commissionSnapshot?: { treatment?: number; product?: number; overtime?: number; total?: number };
   discountAmount?: number;
   promoCode?: string;
   isOvertime?: boolean;
@@ -121,6 +124,7 @@ interface StockItem {
   minStock: number;
   unit: string;
   price: number;
+  costPrice?: number;
 }
 
 export interface AttendanceItem {
@@ -276,6 +280,10 @@ export default function AdminDashboardPage() {
       : "cabang1";
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [bookingViewMode, setBookingViewMode] = useState<"list" | "slots">("list");
+  const [posCatalogTab, setPosCatalogTab] = useState<"all" | "service" | "addon" | "product">("all");
+  const [isKasbonFormOpen, setIsKasbonFormOpen] = useState(false);
+  const [isPayrollPickerOpen, setIsPayrollPickerOpen] = useState(false);
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const toggleCategory = (cat: string) => {
     setCollapsedCategories((prev) => ({ ...prev, [cat]: !prev[cat] }));
@@ -364,6 +372,23 @@ export default function AdminDashboardPage() {
   // POS State
   const [cart, setCart] = useState<PosCartItem[]>([]);
   const [selectedCapsterPos, setSelectedCapsterPos] = useState("");
+  const [activeBookingIdPos, setActiveBookingIdPos] = useState<string | null>(null);
+  const [hasMoreTransactions, setHasMoreTransactions] = useState(false);
+  const [nextTransactionsCursor, setNextTransactionsCursor] = useState<{ createdAtIso: string; id: string } | null>(null);
+  const [isLoadingMoreTrx, setIsLoadingMoreTrx] = useState(false);
+  const [serverFinanceSummary, setServerFinanceSummary] = useState<{
+    income: number;
+    commission: number;
+    cogs: number;
+    expense: number;
+    payrollBasePaid: number;
+    netProfit: number;
+    trxCount: number;
+  } | null>(null);
+  const [serverPayrollCommByCapsterId, setServerPayrollCommByCapsterId] = useState<
+    Record<string, { serviceComm: number; productComm: number; treatmentComm: number; totalComm: number }>
+  >({});
+  const [serverPayrollCommYm, setServerPayrollCommYm] = useState<string>("");
   const [paymentMethod, setPaymentMethod] = useState<"QRIS" | "Tunai" | "Transfer" | "Split">("QRIS");
   const [splitMethod1, setSplitMethod1] = useState<"QRIS" | "Tunai" | "Transfer">("QRIS");
   const [splitMethod2, setSplitMethod2] = useState<"QRIS" | "Tunai" | "Transfer">("Tunai");
@@ -581,9 +606,9 @@ export default function AdminDashboardPage() {
 
   const finalTotalCart = Math.max(0, totalCart - promoDiscountAmount - loyaltyDiscountAmount);
 
-  const handleApplyPromo = () => {
+  const applyPromoByCode = (rawCode: string) => {
     setPromoFeedback({ type: null, text: "" });
-    const cleanCode = promoCodeInput.trim().toUpperCase();
+    const cleanCode = rawCode.trim().toUpperCase();
     if (!cleanCode) {
       setPromoFeedback({ type: "error", text: "Ketik kode voucher promo terlebih dahulu!" });
       return;
@@ -625,15 +650,20 @@ export default function AdminDashboardPage() {
       return;
     }
 
+    setPromoCodeInput(found.code);
     setAppliedPromo(found);
     setPromoFeedback({
       type: "success",
-      text: `Voucher "${found.code}" berhasil diterapkan! Potongan: Rp ${
+      text: `Voucher "${found.code}" berhasil diterapkan! Potongan: ${
         found.type === "percentage"
           ? `${found.discountValue}%`
           : `Rp ${found.discountValue.toLocaleString("id-ID")}`
       }`,
     });
+  };
+
+  const handleApplyPromo = () => {
+    applyPromoByCode(promoCodeInput);
   };
 
   const handleRemovePromo = () => {
@@ -866,13 +896,19 @@ export default function AdminDashboardPage() {
         }, {} as Record<string, { id: string; name: string; price: number; quantity: number }>)
       );
 
+      const matchedPosCapster = registeredCapsters.find(
+        (c) =>
+          c.branchId === branchForTrx &&
+          c.name.trim().toLowerCase() === (selectedCapsterPos || "").trim().toLowerCase()
+      );
       const newTrx: TransactionItem = {
         id: receiptNo,
         invoiceNo: receiptNo,
         branchId: branchForTrx,
         branchName: branchNameForTrx,
         customerName: customerName.trim() || "Pelanggan Studio",
-        capsterName: selectedCapsterPos || "Capster Studio",
+        capsterId: matchedPosCapster?.id,
+        capsterName: matchedPosCapster?.name || selectedCapsterPos || "Capster Studio",
         items: groupedItems,
         totalAmount: finalAmount,
         discountAmount: discount > 0 ? discount : undefined,
@@ -905,6 +941,7 @@ export default function AdminDashboardPage() {
             : {}),
           customerPhone: customerPhone.trim(),
           redeemLoyaltyFree: loyaltyEligible && redeemLoyaltyFree,
+          ...(activeBookingIdPos ? { bookingId: activeBookingIdPos } : {}),
         }),
       });
       const resData = await res.json().catch(() => ({}));
@@ -920,6 +957,10 @@ export default function AdminDashboardPage() {
               (t) => t.invoiceNo === receiptNo || t.id === receiptNo
             );
             if (existingTrx) {
+              if (Array.isArray(verifyJson.bookings)) {
+                setBookings(verifyJson.bookings);
+              }
+              setActiveBookingIdPos(null);
               setSelectedReceipt(existingTrx);
               pendingCheckoutInvoiceRef.current = null;
               setPendingCheckoutInvoiceNo(null);
@@ -969,6 +1010,10 @@ export default function AdminDashboardPage() {
         ...newTrx,
         id: resData.id || newTrx.id,
         invoiceNo: resData.invoiceNo || newTrx.invoiceNo,
+        capsterId: resData.capsterId || newTrx.capsterId,
+        capsterName: resData.capsterName || newTrx.capsterName,
+        capsterCommission: typeof resData.capsterCommission === "number" ? resData.capsterCommission : undefined,
+        commissionSnapshot: resData.commissionSnapshot || undefined,
         totalAmount: typeof resData.totalAmount === "number" ? resData.totalAmount : finalAmount,
         discountAmount: typeof resData.discountAmount === "number" && resData.discountAmount > 0 ? resData.discountAmount : undefined,
         promoCode: resData.promoCode || newTrx.promoCode,
@@ -978,6 +1023,13 @@ export default function AdminDashboardPage() {
 
       setTransactions((prev) => [verifiedTrx, ...prev]);
       setSelectedReceipt(verifiedTrx);
+      if (typeof resData.completedBookingId === "string" && resData.completedBookingId.trim().length > 0) {
+        const completedBkgId = resData.completedBookingId;
+        setBookings((prev) =>
+          prev.map((b) => (b.id === completedBkgId ? { ...b, status: "Selesai" } : b))
+        );
+      }
+      setActiveBookingIdPos(null);
       if (appliedPromo) {
         setPromoList((prev) =>
           prev.map((p) => (p.id === appliedPromo.id ? { ...p, usedCount: p.usedCount + 1 } : p))
@@ -1139,6 +1191,7 @@ export default function AdminDashboardPage() {
     minStock: 3,
     unit: "Pcs",
     price: 65000,
+    costPrice: 0,
     branchId: "cabang1" as "cabang1" | "cabang2",
   });
 
@@ -1163,6 +1216,7 @@ export default function AdminDashboardPage() {
       minStock: stk.minStock,
       unit: stk.unit,
       price: stk.price,
+      costPrice: Number(stk.costPrice) || 0,
       branchId: stk.branchId,
     });
     setIsAddStockOpen(true);
@@ -1191,6 +1245,7 @@ export default function AdminDashboardPage() {
               minStock: Number(newStockForm.minStock) || 3,
               unit: newStockForm.unit || "Pcs",
               price: Number(newStockForm.price) || 0,
+              costPrice: Number(newStockForm.costPrice) || 0,
             }
           : s
       );
@@ -1218,6 +1273,7 @@ export default function AdminDashboardPage() {
       minStock: Number(newStockForm.minStock) || 3,
       unit: newStockForm.unit || "Pcs",
       price: Number(newStockForm.price) || 0,
+      costPrice: Number(newStockForm.costPrice) || 0,
     };
     const updated = [newItem, ...stockList];
     setStockList(updated);
@@ -1234,6 +1290,7 @@ export default function AdminDashboardPage() {
       minStock: 3,
       unit: "Pcs",
       price: 65000,
+      costPrice: 0,
       branchId: "cabang1",
     });
     showToast("Barang baru berhasil ditambahkan dan tampil di POS!");
@@ -1497,15 +1554,7 @@ export default function AdminDashboardPage() {
     });
   };
 
-  const handleAddStock = (id: string) => {
-    const amountStr = prompt("Masukkan jumlah penambahan stok:", "5");
-    const amount = parseInt(amountStr || "0");
-    if (amount > 0) {
-      setStockList((prev) =>
-        prev.map((s) => (s.id === id ? { ...s, stock: s.stock + amount } : s))
-      );
-    }
-  };
+  // Inventory CRUD uses openEditStock + isAddStockOpen inline form
 
   // Master Registered Capsters (Didaftarkan di Super Admin)
   const [registeredCapsters, setRegisteredCapsters] = useState<RegisteredCapster[]>([]);
@@ -1793,6 +1842,13 @@ export default function AdminDashboardPage() {
       if (!data.ok) return;
       if (Array.isArray(data.bookings)) setBookings(data.bookings);
       if (Array.isArray(data.transactions)) setTransactions(data.transactions);
+      if (data.pagination?.transactions) {
+        setHasMoreTransactions(Boolean(data.pagination.transactions.hasMore));
+        setNextTransactionsCursor(data.pagination.transactions.nextCursor || null);
+      } else if (data.pagination) {
+        setHasMoreTransactions(Boolean(data.pagination.hasMoreTransactions));
+        setNextTransactionsCursor(data.pagination.nextTransactionsCursor || null);
+      }
       if (Array.isArray(data.expenses)) setExpenseList(data.expenses);
       if (Array.isArray(data.payrollPayments)) setPayrollPayments(data.payrollPayments);
       if (Array.isArray(data.inventory)) setStockList(data.inventory);
@@ -1822,6 +1878,35 @@ export default function AdminDashboardPage() {
       });
     } finally {
       clearTimeout(timeoutId);
+    }
+  };
+
+  const loadMoreTransactions = async () => {
+    if (!nextTransactionsCursor || isLoadingMoreTrx) return;
+    setIsLoadingMoreTrx(true);
+    try {
+      const qs = new URLSearchParams({
+        trxCursorIso: nextTransactionsCursor.createdAtIso,
+        trxCursorId: nextTransactionsCursor.id,
+        trxLimit: "500",
+      });
+      const res = await fetch(`/api/workspace?${qs.toString()}`, { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data.ok || !Array.isArray(data.transactions)) return;
+      setTransactions((prev) => {
+        const seen = new Set(prev.map((t) => t.id));
+        const appended = (data.transactions as TransactionItem[]).filter((t) => !seen.has(t.id));
+        return [...prev, ...appended];
+      });
+      if (data.pagination) {
+        setHasMoreTransactions(Boolean(data.pagination.hasMoreTransactions));
+        setNextTransactionsCursor(data.pagination.nextTransactionsCursor || null);
+      }
+    } catch {
+      showToast("Gagal memuat transaksi lebih lama.", "error");
+    } finally {
+      setIsLoadingMoreTrx(false);
     }
   };
 
@@ -2102,6 +2187,7 @@ export default function AdminDashboardPage() {
       bookingTime: newBookingForm.bookingTime,
       status: "Terkonfirmasi",
       notes: newBookingForm.notes || "Booking manual via admin",
+      createdAtIso: new Date().toISOString(),
       createdAt: `Hari Ini, ${new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })} WIB`,
     };
     setBookings([newB, ...bookings]);
@@ -2139,6 +2225,7 @@ export default function AdminDashboardPage() {
       setCustomerName(bookingObj.customerName);
       setCustomerPhone(bookingObj.phone && bookingObj.phone !== "-" ? bookingObj.phone : "");
       setSelectedCapsterPos(bookingObj.capsterName);
+      setActiveBookingIdPos(bookingObj.id);
       setActiveTab("pos");
       showToast(`Customer ${bookingObj.customerName} sedang dilayani! Mengalihkan ke kasir POS...`);
     }
@@ -2449,8 +2536,10 @@ export default function AdminDashboardPage() {
   };
 
   const [todayWibYmd, setTodayWibYmd] = useState("");
+  const [yesterdayWibYmd, setYesterdayWibYmd] = useState("");
   useEffect(() => {
     setTodayWibYmd(getWibYmdOffset(0));
+    setYesterdayWibYmd(getWibYmdOffset(-1));
   }, []);
   const pendingKasbonNotifs =
     user.role === "capster"
@@ -2512,12 +2601,26 @@ export default function AdminDashboardPage() {
     return customYmd ? ymd === customYmd : true;
   };
 
+  const normalizeCapsterName = (s?: string | null) =>
+    String(s || "").trim().replace(/\s+/g, " ").toLowerCase();
+
+  const isSameCapster = (
+    cap: { id?: string | null; name?: string | null },
+    target: { capsterId?: string | null; capsterName?: string | null }
+  ) => {
+    if (cap.id && target.capsterId) {
+      return cap.id.trim().toUpperCase() === target.capsterId.trim().toUpperCase();
+    }
+    const cName = normalizeCapsterName(cap.name);
+    const tName = normalizeCapsterName(target.capsterName);
+    return Boolean(cName && tName && cName === tName);
+  };
+
   const filteredAttendance = attendanceList.filter((a) => {
     const matchBranch = effectiveBranch === "all" ? true : a.branchId === effectiveBranch;
     const matchPersonal =
       user.role === "capster"
-        ? (user.capsterId && a.capsterId.toUpperCase() === user.capsterId.toUpperCase()) ||
-          a.capsterName.toLowerCase().includes(user.name.split(" ")[0].toLowerCase())
+        ? isSameCapster({ id: user.capsterId, name: user.name }, { capsterId: a.capsterId, capsterName: a.capsterName })
         : true;
     const matchDate = matchesDateFilter(
       parseIndoShortDateToYmd(a.date),
@@ -2531,7 +2634,7 @@ export default function AdminDashboardPage() {
     const matchBranch = effectiveBranch === "all" ? true : b.branchId === effectiveBranch;
     const matchCapsterPersonal =
       user.role === "capster" && capsterBookingViewMode === "my"
-        ? b.capsterName.toLowerCase().includes(user.name.split(" ")[0].toLowerCase())
+        ? normalizeCapsterName(b.capsterName) === normalizeCapsterName(user.name)
         : true;
     const matchStatus = bookingFilterStatus === "all" ? true : b.status === bookingFilterStatus;
     const matchSearch =
@@ -2542,6 +2645,10 @@ export default function AdminDashboardPage() {
       b.serviceName.toLowerCase().includes(bookingSearchQuery.toLowerCase());
 
     return matchBranch && matchCapsterPersonal && matchStatus && matchSearch;
+  }).sort((a, b) => {
+    const tA = a.createdAtIso ? Date.parse(a.createdAtIso) : 0;
+    const tB = b.createdAtIso ? Date.parse(b.createdAtIso) : 0;
+    return tB - tA;
   });
 
   const getPaymentSplitSummary = (methodStr: string, totalAmt: number) => {
@@ -2600,17 +2707,48 @@ export default function AdminDashboardPage() {
     return matchBranch && matchDate && matchSearch;
   });
 
-  // Financial Summary Metrics (Dynamic & Real-time)
-  const incomeC1 = transactions
-    .filter((t) => t.branchId === "cabang1" && t.status === "Lunas")
+  const getLocalYmd = (isoStr?: string) => {
+    const dt = isoStr ? new Date(isoStr) : new Date();
+    if (Number.isNaN(dt.getTime())) return "";
+    const wibDt = new Date(dt.getTime() + 7 * 60 * 60 * 1000);
+    const y = wibDt.getUTCFullYear();
+    const m = String(wibDt.getUTCMonth() + 1).padStart(2, "0");
+    const d = String(wibDt.getUTCDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  };
+
+  // Financial Summary Metrics (Strict Today WIB)
+  const dashboardTodayYmd = todayWibYmd;
+  const dashboardYesterdayYmd = yesterdayWibYmd;
+
+  const todayPaidTransactions = dashboardTodayYmd
+    ? transactions.filter(
+        (t) => t.status === "Lunas" && getLocalYmd(t.createdAtIso) === dashboardTodayYmd
+      )
+    : [];
+  const yesterdayPaidTransactions = dashboardYesterdayYmd
+    ? transactions.filter(
+        (t) =>
+          t.status === "Lunas" &&
+          getLocalYmd(t.createdAtIso) === dashboardYesterdayYmd &&
+          (effectiveBranch === "all" ? true : t.branchId === effectiveBranch)
+      )
+    : [];
+
+  const incomeC1 = todayPaidTransactions
+    .filter((t) => t.branchId === "cabang1")
     .reduce((sum, t) => sum + t.totalAmount, 0);
 
-  const incomeC2 = transactions
-    .filter((t) => t.branchId === "cabang2" && t.status === "Lunas")
+  const incomeC2 = todayPaidTransactions
+    .filter((t) => t.branchId === "cabang2")
     .reduce((sum, t) => sum + t.totalAmount, 0);
 
-  const customersC1 = transactions.filter((t) => t.branchId === "cabang1").length;
-  const customersC2 = transactions.filter((t) => t.branchId === "cabang2").length;
+  const customersC1 = transactions.filter(
+    (t) => t.branchId === "cabang1" && getLocalYmd(t.createdAtIso) === dashboardTodayYmd
+  ).length;
+  const customersC2 = transactions.filter(
+    (t) => t.branchId === "cabang2" && getLocalYmd(t.createdAtIso) === dashboardTodayYmd
+  ).length;
 
   const currentIncome =
     effectiveBranch === "cabang1"
@@ -2618,6 +2756,12 @@ export default function AdminDashboardPage() {
       : effectiveBranch === "cabang2"
       ? incomeC2
       : incomeC1 + incomeC2;
+
+  const yesterdayIncome = yesterdayPaidTransactions.reduce((sum, t) => sum + t.totalAmount, 0);
+  const incomeGrowthPct =
+    yesterdayIncome > 0
+      ? Number((((currentIncome - yesterdayIncome) / yesterdayIncome) * 100).toFixed(1))
+      : null;
 
   const currentCustomers =
     effectiveBranch === "cabang1"
@@ -2642,16 +2786,6 @@ export default function AdminDashboardPage() {
     "Desember",
   ];
 
-  const getLocalYmd = (isoStr?: string) => {
-    const dt = isoStr ? new Date(isoStr) : new Date();
-    if (Number.isNaN(dt.getTime())) return "";
-    const wibDt = new Date(dt.getTime() + 7 * 60 * 60 * 1000);
-    const y = wibDt.getUTCFullYear();
-    const m = String(wibDt.getUTCMonth() + 1).padStart(2, "0");
-    const d = String(wibDt.getUTCDate()).padStart(2, "0");
-    return `${y}-${m}-${d}`;
-  };
-
   const getWeekBounds = (ymd: string) => {
     const [y, m, d] = ymd.split("-").map(Number);
     const ref = new Date(y, (m || 1) - 1, d || 1);
@@ -2671,33 +2805,40 @@ export default function AdminDashboardPage() {
   const financeFilteredTransactions = transactions.filter((t) => {
     if (effectiveBranch !== "all" && t.branchId !== effectiveBranch) return false;
     if (t.status !== "Lunas") return false;
-    const dt = t.createdAtIso ? new Date(t.createdAtIso) : new Date();
-    if (Number.isNaN(dt.getTime())) return false;
+    const ymd = getLocalYmd(t.createdAtIso);
+    if (!ymd) return false;
 
     if (financePeriodMode === "daily") {
-      return getLocalYmd(t.createdAtIso) === financeSelectedDate;
+      return ymd === financeSelectedDate;
     }
     if (financePeriodMode === "weekly") {
-      return dt >= financeWeekBounds.monday && dt <= financeWeekBounds.sunday;
+      const monYmd = `${financeWeekBounds.monday.getFullYear()}-${String(financeWeekBounds.monday.getMonth() + 1).padStart(2, "0")}-${String(financeWeekBounds.monday.getDate()).padStart(2, "0")}`;
+      const sunYmd = `${financeWeekBounds.sunday.getFullYear()}-${String(financeWeekBounds.sunday.getMonth() + 1).padStart(2, "0")}-${String(financeWeekBounds.sunday.getDate()).padStart(2, "0")}`;
+      return ymd >= monYmd && ymd <= sunYmd;
     }
-    // monthly
-    return (
-      dt.getFullYear() === financeSelectedYear &&
-      dt.getMonth() + 1 === financeSelectedMonth
-    );
+    const targetYm = `${financeSelectedYear}-${String(financeSelectedMonth).padStart(2, "0")}`;
+    return ymd.startsWith(targetYm);
   });
 
-  const financeIncome = financeFilteredTransactions.reduce(
+  const financeIncomeLocal = financeFilteredTransactions.reduce(
     (sum, t) => sum + t.totalAmount,
     0
   );
 
   const getTransactionCommissionBreakdown = (t: TransactionItem) => {
-    const cap = registeredCapsters.find(
-      (c) =>
-        t.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) ||
-        c.name.toLowerCase() === t.capsterName.toLowerCase()
-    );
+    if (t.commissionSnapshot) {
+      return {
+        total: Number(t.commissionSnapshot.total) || 0,
+        treatment: Number(t.commissionSnapshot.treatment) || 0,
+        product: Number(t.commissionSnapshot.product) || 0,
+        overtime: Number(t.commissionSnapshot.overtime) || 0,
+      };
+    }
+    const cap = t.capsterId
+      ? registeredCapsters.find((c) => c.id.toUpperCase() === t.capsterId!.toUpperCase())
+      : registeredCapsters.find(
+          (c) => c.name.trim().toLowerCase() === t.capsterName.trim().toLowerCase()
+        );
     if (cap && (cap.treatmentCommissions?.length || cap.serviceCommissionRate !== undefined)) {
       let treatment = 0;
       let product = 0;
@@ -2706,7 +2847,10 @@ export default function AdminDashboardPage() {
       for (const item of t.items || []) {
         const qty = Number(item.quantity) || 1;
         const price = Number(item.price) || 0;
-        const isProduct = stockList.some((s) => s.name === item.name);
+        const isProduct =
+          item.type === "product" ||
+          String(item.id || "").startsWith("ST-") ||
+          stockList.some((s) => s.name === item.name);
         if (isProduct) {
           const pRate = Number(cap.productCommissionRate) || 0;
           product +=
@@ -2752,7 +2896,7 @@ export default function AdminDashboardPage() {
     };
   };
 
-  const financeCommission = financeFilteredTransactions.reduce(
+  const financeCommissionLocal = financeFilteredTransactions.reduce(
     (sum, t) => sum + getTransactionCommissionBreakdown(t).total,
     0
   );
@@ -2771,7 +2915,7 @@ export default function AdminDashboardPage() {
     return ey === financeSelectedYear && em === financeSelectedMonth;
   });
 
-  const financeExpense = financeFilteredExpenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+  const financeExpenseLocal = financeFilteredExpenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
 
   const financeFilteredPayrollPayments = payrollPayments.filter((p) => {
     if (effectiveBranch !== "all" && p.branchId !== effectiveBranch) return false;
@@ -2786,14 +2930,72 @@ export default function AdminDashboardPage() {
     const dt = new Date(p.paidAtIso);
     return dt >= financeWeekBounds.monday && dt <= financeWeekBounds.sunday;
   });
-  const financePayrollBasePaid = financeFilteredPayrollPayments.reduce(
+  const financePayrollBasePaidLocal = financeFilteredPayrollPayments.reduce(
     (sum, p) => sum + (Number(p.basePayNet) || 0),
     0
   );
-  const financeNetProfit = financeIncome - financeCommission - financeExpense - financePayrollBasePaid;
+  const financeCogsLocal = financeFilteredTransactions.reduce((sum, t) => {
+    return (
+      sum +
+      (t.items || []).reduce((itemSum, it) => {
+        const isProd = it.type === "product" || String(it.id || "").startsWith("ST-");
+        if (!isProd) return itemSum;
+        return itemSum + (Number(it.costPrice) || 0) * (Number(it.quantity) || 1);
+      }, 0)
+    );
+  }, 0);
+  const financeIncome = serverFinanceSummary ? serverFinanceSummary.income : financeIncomeLocal;
+  const financeCommission = serverFinanceSummary ? serverFinanceSummary.commission : financeCommissionLocal;
+  const financeCogs = serverFinanceSummary ? serverFinanceSummary.cogs : financeCogsLocal;
+  const financeExpense = serverFinanceSummary ? serverFinanceSummary.expense : financeExpenseLocal;
+  const financePayrollBasePaid = serverFinanceSummary ? serverFinanceSummary.payrollBasePaid : financePayrollBasePaidLocal;
+  const financeNetProfit = serverFinanceSummary
+    ? serverFinanceSummary.netProfit
+    : financeIncome - financeCommission - financeCogs - financeExpense - financePayrollBasePaid;
+  const financeTrxCountDisplay = serverFinanceSummary
+    ? serverFinanceSummary.trxCount
+    : financeFilteredTransactions.length;
 
   const payrollPeriodYm = `${payrollSelectedYear}-${String(payrollSelectedMonth).padStart(2, "0")}`;
   const payrollPeriodLabel = `${MONTH_NAMES_ID[payrollSelectedMonth - 1]} ${payrollSelectedYear}`;
+
+  useEffect(() => {
+    if (!isAuthChecked) return;
+    let active = true;
+    const qs = new URLSearchParams({
+      branch: effectiveBranch,
+      periodMode: financePeriodMode,
+      selectedDate: financeSelectedDate,
+      selectedMonth: String(financeSelectedMonth),
+      selectedYear: String(financeSelectedYear),
+      payrollYm: payrollPeriodYm,
+    });
+    fetch(`/api/reports?${qs.toString()}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (!active || !json?.ok) return;
+        if (json.financeSummary) setServerFinanceSummary(json.financeSummary);
+        if (json.payrollCommByCapsterId && typeof json.payrollCommByCapsterId === "object") {
+          setServerPayrollCommByCapsterId(json.payrollCommByCapsterId);
+          setServerPayrollCommYm(String(json.payrollYm || payrollPeriodYm));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [
+    isAuthChecked,
+    effectiveBranch,
+    financePeriodMode,
+    financeSelectedDate,
+    financeSelectedMonth,
+    financeSelectedYear,
+    payrollPeriodYm,
+    transactions.length,
+    expenseList.length,
+    payrollPayments.length,
+  ]);
 
   const getLatePenaltyBlocks = (clockInStr: string, startTimeStr: string): number => {
     const parseMin = (hhmm: string): number | null => {
@@ -2810,68 +3012,93 @@ export default function AdminDashboardPage() {
   const payrollComputedRows = registeredCapsters
     .filter((c) => {
       if (user.role === "capster") {
-        return c.id === (user.capsterId || "MKS-01") || c.name.toLowerCase().includes(user.name.split(" ")[0].toLowerCase());
+        return isSameCapster({ id: user.capsterId, name: user.name }, { capsterId: c.id, capsterName: c.name });
       }
       if (effectiveBranch === "all") return true;
       return c.branchId === effectiveBranch;
     })
     .map((c) => {
-      const capFirstName = c.name.split(" ")[0].toLowerCase();
+      const capFullNameLower = normalizeCapsterName(c.name);
+      const serverCapComm =
+        serverPayrollCommYm === payrollPeriodYm
+          ? serverPayrollCommByCapsterId[c.id.toUpperCase()] ||
+            serverPayrollCommByCapsterId[`NAME:${capFullNameLower}`]
+          : undefined;
       const monthTrx = transactions.filter((t) => {
-        if (!t.capsterName.toLowerCase().includes(capFirstName) || t.status !== "Lunas") return false;
+        if (t.status !== "Lunas") return false;
+        const matchesCap = t.capsterId
+          ? t.capsterId.toUpperCase() === c.id.toUpperCase()
+          : normalizeCapsterName(t.capsterName) === capFullNameLower;
+        if (!matchesCap) return false;
         const ymd = getLocalYmd(t.createdAtIso);
         return ymd ? ymd.startsWith(payrollPeriodYm) : false;
       });
-      const capsterOvertimeTrx = monthTrx.filter((t) => t.isOvertime);
-      const capsterOvertimeOmset = capsterOvertimeTrx.reduce((sum, t) => sum + t.totalAmount, 0);
-      const serviceComm =
-        c.serviceCommissionType === "fixed"
-          ? capsterOvertimeTrx.length * (c.serviceCommissionRate || 0)
-          : Math.round(capsterOvertimeOmset * ((c.serviceCommissionRate || 40) / 100));
+      const snapshotTrx = monthTrx.filter((t) => Boolean(t.commissionSnapshot));
+      const legacyTrx = monthTrx.filter((t) => !t.commissionSnapshot);
 
-      const capsterProductItems = monthTrx.flatMap((t) =>
-        (t.items || []).filter((it) => stockList.some((s) => s.name === it.name))
+      const legacyOvertimeTrx = legacyTrx.filter((t) => t.isOvertime);
+      const legacyOvertimeOmset = legacyOvertimeTrx.reduce((sum, t) => sum + t.totalAmount, 0);
+      const serviceComm = serverCapComm
+        ? serverCapComm.serviceComm
+        : snapshotTrx.reduce((sum, t) => sum + (Number(t.commissionSnapshot?.overtime) || 0), 0) +
+          (c.serviceCommissionType === "fixed"
+            ? legacyOvertimeTrx.length * (c.serviceCommissionRate || 0)
+            : Math.round(legacyOvertimeOmset * ((c.serviceCommissionRate || 40) / 100)));
+
+      const legacyProductItems = legacyTrx.flatMap((t) =>
+        (t.items || []).filter(
+          (it) =>
+            it.type === "product" ||
+            String(it.id || "").startsWith("ST-") ||
+            stockList.some((s) => s.name === it.name)
+        )
       );
-      const capsterProductOmset = capsterProductItems.reduce(
+      const legacyProductOmset = legacyProductItems.reduce(
         (sum, it) => sum + (Number(it.price) || 0) * (Number(it.quantity) || 1),
         0
       );
-      const capsterProductQty = capsterProductItems.reduce(
+      const legacyProductQty = legacyProductItems.reduce(
         (sum, it) => sum + (Number(it.quantity) || 1),
         0
       );
-      const prodComm =
-        c.productCommissionType === "fixed"
-          ? capsterProductQty * (c.productCommissionRate || 0)
-          : Math.round(capsterProductOmset * ((c.productCommissionRate || 10) / 100));
+      const prodComm = serverCapComm
+        ? serverCapComm.productComm
+        : snapshotTrx.reduce((sum, t) => sum + (Number(t.commissionSnapshot?.product) || 0), 0) +
+          (c.productCommissionType === "fixed"
+            ? legacyProductQty * (c.productCommissionRate || 0)
+            : Math.round(legacyProductOmset * ((c.productCommissionRate || 10) / 100)));
 
       const treatmentRules = Array.isArray(c.treatmentCommissions) ? c.treatmentCommissions : [];
-      const treatmentComm = monthTrx.reduce((sum, t) => {
-        const trxTreatSum = (t.items || []).reduce((itemAcc, item) => {
-          const itemLower = item.name.trim().toLowerCase();
-          const rule =
-            treatmentRules.find((r) => r.serviceName.trim().toLowerCase() === itemLower) ||
-            treatmentRules.find(
-              (r) =>
-                itemLower.includes(r.serviceName.trim().toLowerCase()) ||
-                r.serviceName.trim().toLowerCase().includes(itemLower)
-            );
-          if (!rule) return itemAcc;
-          if (rule.type === "fixed") {
-            return itemAcc + (Number(rule.value) || 0) * (Number(item.quantity) || 1);
-          }
-          return (
-            itemAcc +
-            Math.round(((Number(item.price) || 0) * (Number(item.quantity) || 1) * (Number(rule.value) || 0)) / 100)
-          );
-        }, 0);
-        return sum + trxTreatSum;
-      }, 0);
+      const treatmentComm = serverCapComm
+        ? serverCapComm.treatmentComm
+        : snapshotTrx.reduce((sum, t) => sum + (Number(t.commissionSnapshot?.treatment) || 0), 0) +
+          legacyTrx.reduce((sum, t) => {
+            const trxTreatSum = (t.items || []).reduce((itemAcc, item) => {
+              if (item.type === "product" || String(item.id || "").startsWith("ST-")) return itemAcc;
+              const itemLower = item.name.trim().toLowerCase();
+              const rule =
+                treatmentRules.find((r) => r.serviceName.trim().toLowerCase() === itemLower) ||
+                treatmentRules.find(
+                  (r) =>
+                    itemLower.includes(r.serviceName.trim().toLowerCase()) ||
+                    r.serviceName.trim().toLowerCase().includes(itemLower)
+                );
+              if (!rule) return itemAcc;
+              if (rule.type === "fixed") {
+                return itemAcc + (Number(rule.value) || 0) * (Number(item.quantity) || 1);
+              }
+              return (
+                itemAcc +
+                Math.round(((Number(item.price) || 0) * (Number(item.quantity) || 1) * (Number(rule.value) || 0)) / 100)
+              );
+            }, 0);
+            return sum + trxTreatSum;
+          }, 0);
 
-      const totalComm = serviceComm + prodComm + treatmentComm;
+      const totalComm = serverCapComm ? serverCapComm.totalComm : serviceComm + prodComm + treatmentComm;
       const approvedKasbon = kasbonList
         .filter((k) => {
-          if (!k.capsterName.toLowerCase().includes(capFirstName) || k.status !== "Disetujui") return false;
+          if (k.capsterName.trim().toLowerCase() !== capFullNameLower || k.status !== "Disetujui") return false;
           const kYmd = parseIndoShortDateToYmd(k.date);
           return kYmd ? kYmd.startsWith(payrollPeriodYm) : true;
         })
@@ -2937,10 +3164,12 @@ export default function AdminDashboardPage() {
         carriedOverLeave = carry;
       }
 
+      const totalBasePay = c.baseMonthlyPay || 0;
+      const baseDaily = Math.round(totalBasePay / 30);
       const effectiveLeaveLimit = monthlyLeaveLimit + carriedOverLeave;
       const remainingLeaveDays = Math.max(0, effectiveLeaveLimit - absentDaysThisMonth);
       const excessLeaveDays = Math.max(0, absentDaysThisMonth - effectiveLeaveLimit);
-      const absenceDeduction = excessLeaveDays * absencePenaltyPerDay;
+      const absenceDeduction = Math.round((totalBasePay / 30) * excessLeaveDays);
 
       const lateRecordsByDate = new Map<string, number>();
       capAttendanceAll.forEach((a) => {
@@ -2955,8 +3184,6 @@ export default function AdminDashboardPage() {
       });
       const lateDaysCount = lateRecordsByDate.size;
       const lateTotalBlocks = Array.from(lateRecordsByDate.values()).reduce((sum, b) => sum + b, 0);
-      const totalBasePay = c.baseMonthlyPay || 0;
-      const baseDaily = Math.round(totalBasePay / 30);
       const lateDeduction = Math.round(((totalBasePay / 30) * (latePenaltyPercent / 100)) * lateTotalBlocks);
       const basePayNet = Math.max(0, totalBasePay - absenceDeduction - lateDeduction);
       const takeHomePay = Math.max(0, basePayNet + totalComm - approvedKasbon);
@@ -3173,16 +3400,16 @@ export default function AdminDashboardPage() {
 
   if (!isAuthChecked) {
     return (
-      <div className="min-h-screen bg-[#f4f4f0] flex items-center justify-center p-6">
-        <div className="bg-white rounded-xl border-2 border-neutral-950 p-6 shadow-[4px_4px_0px_#0a0a0a] text-center space-y-3 max-w-xs w-full">
-          <div className="text-xs font-bold uppercase tracking-widest text-neutral-950">
+      <div className="min-h-screen bg-zinc-50 flex items-center justify-center p-6">
+        <div className="bg-white rounded-2xl border border-zinc-200 p-6 shadow-sm text-center space-y-3 max-w-xs w-full">
+          <div className="text-xs font-semibold uppercase tracking-widest text-zinc-800">
             {authNetworkError ? "Koneksi Timeout / Gagal Memuat" : "Memeriksa Sesi Login..."}
           </div>
           {authNetworkError && (
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="px-4 py-2 bg-neutral-950 text-white rounded-xl text-xs font-bold cursor-pointer"
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold cursor-pointer transition-colors"
             >
               Muat Ulang
             </button>
@@ -3192,8 +3419,298 @@ export default function AdminDashboardPage() {
     );
   }
 
+  type TabId = typeof activeTab;
+  interface SidebarSubItem {
+    tab: TabId;
+    label: string;
+    badge?: number;
+    onSelect?: () => void;
+    icon: React.ReactNode;
+  }
+  interface SidebarMenuGroup {
+    id: string;
+    label: string;
+    icon: React.ReactNode;
+    items: SidebarSubItem[];
+  }
+
+  const pendingBookingBadge = filteredBookings.filter(
+    (b) => b.status === "Menunggu" || b.status === "Terkonfirmasi"
+  ).length;
+
+  const iconProps = {
+    className: "w-4 h-4 flex-shrink-0",
+    fill: "none",
+    viewBox: "0 0 24 24",
+    stroke: "currentColor",
+    strokeWidth: 1.9,
+  } as const;
+
+  const subIconProps = {
+    className: "w-3.5 h-3.5 flex-shrink-0",
+    fill: "none",
+    viewBox: "0 0 24 24",
+    stroke: "currentColor",
+    strokeWidth: 1.9,
+  } as const;
+
+  const icons = {
+    dashboard: (
+      <svg {...iconProps}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
+      </svg>
+    ),
+    booking: (
+      <svg {...iconProps}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+      </svg>
+    ),
+    pos: (
+      <svg {...subIconProps}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+      </svg>
+    ),
+    list: (
+      <svg {...subIconProps}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012 2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
+      </svg>
+    ),
+    calendar: (
+      <svg {...subIconProps}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+      </svg>
+    ),
+    users: (
+      <svg {...iconProps}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+      </svg>
+    ),
+    usersSub: (
+      <svg {...subIconProps}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+      </svg>
+    ),
+    tag: (
+      <svg {...subIconProps}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
+      </svg>
+    ),
+    catalog: (
+      <svg {...iconProps}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+      </svg>
+    ),
+    packages: (
+      <svg {...subIconProps}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+      </svg>
+    ),
+    box: (
+      <svg {...subIconProps}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+      </svg>
+    ),
+    clock: (
+      <svg {...subIconProps}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+      </svg>
+    ),
+    star: (
+      <svg {...subIconProps}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
+      </svg>
+    ),
+    finance: (
+      <svg {...iconProps}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+      </svg>
+    ),
+    financeSub: (
+      <svg {...subIconProps}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+      </svg>
+    ),
+    percent: (
+      <svg {...subIconProps}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M9 14l6-6m-5.5.5h.01m4.99 5h.01M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16l3.5-2 3.5 2 3.5-2 3.5 2z" />
+      </svg>
+    ),
+    doc: (
+      <svg {...subIconProps}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+      </svg>
+    ),
+    wallet: (
+      <svg {...subIconProps}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
+      </svg>
+    ),
+    settings: (
+      <svg {...iconProps}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+        <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+      </svg>
+    ),
+    settingsSub: (
+      <svg {...subIconProps}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+        <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+      </svg>
+    ),
+    activity: (
+      <svg {...subIconProps}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+      </svg>
+    ),
+  };
+
+  const sidebarGroups: SidebarMenuGroup[] =
+    user.role === "capster"
+      ? [
+          {
+            id: "cap_schedule",
+            label: "Jadwal & Layanan",
+            icon: icons.booking,
+            items: [
+              { tab: "bookings", label: "Jadwal Booking Saya", icon: icons.calendar },
+            ],
+          },
+          {
+            id: "cap_performance",
+            label: "Kinerja & Kehadiran",
+            icon: icons.users,
+            items: [
+              { tab: "attendance", label: "Riwayat Absensi", icon: icons.clock },
+              { tab: "reviews", label: "Penilaian Pelanggan", icon: icons.star },
+            ],
+          },
+          {
+            id: "cap_income",
+            label: "Pendapatan & Kasbon",
+            icon: icons.finance,
+            items: [
+              { tab: "commissions", label: "Komisi Saya", icon: icons.percent },
+              { tab: "payroll", label: "Slip Gaji", icon: icons.doc },
+              { tab: "kasbon", label: "Pengajuan Kasbon", icon: icons.wallet },
+            ],
+          },
+        ]
+      : user.role === "branch_admin"
+      ? [
+          {
+            id: "adm_ops",
+            label: "Booking & Kasir",
+            icon: icons.booking,
+            items: [
+              { tab: "bookings", label: "Booking Masuk", badge: pendingBookingBadge, icon: icons.calendar },
+              { tab: "pos", label: "POS (Kasir Studio)", icon: icons.pos },
+              { tab: "transactions", label: "Riwayat Transaksi", icon: icons.list },
+            ],
+          },
+          {
+            id: "adm_catalog",
+            label: "Pelanggan & Inventaris",
+            icon: icons.catalog,
+            items: [
+              { tab: "customers", label: "Data Customer", icon: icons.usersSub },
+              { tab: "inventory", label: "Stok Barang", icon: icons.box },
+            ],
+          },
+          {
+            id: "adm_hr",
+            label: "SDM Cabang",
+            icon: icons.users,
+            items: [
+              { tab: "attendance", label: "Absensi Capster", icon: icons.clock },
+              { tab: "reviews", label: "Penilaian Capster", icon: icons.star },
+            ],
+          },
+          {
+            id: "adm_finance",
+            label: "Keuangan Cabang",
+            icon: icons.finance,
+            items: [
+              { tab: "finance", label: "Laporan Keuangan", icon: icons.financeSub },
+              { tab: "commissions", label: "Komisi Capster", icon: icons.percent },
+              { tab: "kasbon", label: "Pengajuan Kasbon", icon: icons.wallet },
+            ],
+          },
+        ]
+      : [
+          {
+            id: "sup_ops",
+            label: "Booking & Kasir",
+            icon: icons.booking,
+            items: [
+              { tab: "bookings", label: "Booking Masuk", badge: pendingBookingBadge, icon: icons.calendar },
+              { tab: "pos", label: "POS (Kasir Studio)", icon: icons.pos },
+              { tab: "transactions", label: "Riwayat Transaksi", icon: icons.list },
+            ],
+          },
+          {
+            id: "sup_crm",
+            label: "Pelanggan & Promo",
+            icon: icons.users,
+            items: [
+              { tab: "customers", label: "Data Customer", icon: icons.usersSub },
+              { tab: "promos", label: "Kode Promo & Voucher", icon: icons.tag },
+            ],
+          },
+          {
+            id: "sup_catalog",
+            label: "Layanan & Produk",
+            icon: icons.catalog,
+            items: [
+              { tab: "packages", label: "Paket Layanan", icon: icons.packages },
+              { tab: "inventory", label: "Stok Barang", icon: icons.box },
+            ],
+          },
+          {
+            id: "sup_hr",
+            label: "SDM & Capster",
+            icon: icons.users,
+            items: [
+              { tab: "capsters", label: "Manajemen Capster", icon: icons.usersSub },
+              { tab: "attendance", label: "Absensi Capster", icon: icons.clock },
+              { tab: "reviews", label: "Penilaian Capster", icon: icons.star },
+            ],
+          },
+          {
+            id: "sup_finance",
+            label: "Keuangan & Payroll",
+            icon: icons.finance,
+            items: [
+              { tab: "finance", label: "Laporan Keuangan", icon: icons.financeSub },
+              { tab: "commissions", label: "Komisi Capster", icon: icons.percent },
+              { tab: "payroll", label: "Payroll & Rekap Gaji", icon: icons.doc },
+              { tab: "kasbon", label: "Persetujuan Kasbon", icon: icons.wallet },
+            ],
+          },
+          {
+            id: "sup_system",
+            label: "Pengaturan & Sistem",
+            icon: icons.settings,
+            items: [
+              { tab: "general", label: "Pengaturan General", icon: icons.settingsSub },
+              {
+                tab: "diagnostics",
+                label: "Monitoring Error",
+                icon: icons.activity,
+                onSelect: () => loadDiagnostics(),
+              },
+            ],
+          },
+        ];
+
+  const roleSubtitle =
+    user.role === "super_admin"
+      ? "Super Admin"
+      : user.role === "branch_admin"
+      ? "Admin Panel"
+      : "Capster Panel";
+
   return (
-    <div className="min-h-screen bg-neutral-100 flex flex-col lg:flex-row text-neutral-900 font-sans selection:bg-neutral-900 selection:text-white">
+    <div className="h-screen overflow-hidden bg-slate-50 flex flex-col lg:flex-row text-slate-900 font-sans selection:bg-blue-600 selection:text-white">
       {/* =========================================================================
           SIDEBAR NAVIGATION (Desktop & Mobile Drawer)
       ========================================================================= */}
@@ -3201,22 +3718,23 @@ export default function AdminDashboardPage() {
       {isSidebarOpen && (
         <div
           onClick={() => setIsSidebarOpen(false)}
-          className="fixed inset-0 bg-neutral-950/60 backdrop-blur-xs z-40 lg:hidden"
+          className="fixed inset-0 bg-slate-950/40 backdrop-blur-[2px] z-40 lg:hidden"
         />
       )}
 
       <aside
-        className={`fixed lg:sticky top-0 left-0 h-screen bg-neutral-950 text-white border-r-2 border-neutral-950 z-50 flex flex-col justify-between overflow-y-auto transition-all duration-300 ease-in-out ${
-          isSidebarCollapsed ? "w-72 lg:w-20" : "w-72"
+        className={`fixed lg:static top-0 left-0 h-screen flex-shrink-0 bg-white text-slate-700 border-r border-slate-200 z-50 flex flex-col overflow-hidden transition-all duration-300 ease-in-out ${
+          isSidebarCollapsed ? "w-64 lg:w-20" : "w-64"
         } ${
           isSidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
         }`}
       >
-        <div>
-          {/* Studio Brand Header + Collapse Toggle */}
-          <div className={`p-4 border-b-2 border-neutral-800 flex items-center ${isSidebarCollapsed ? "lg:justify-center justify-between" : "justify-between"}`}>
-            <Link href="/" className={`flex items-center gap-3 ${isSidebarCollapsed ? "lg:hidden" : ""}`}>
-              <div className="w-10 h-10 rounded-xl overflow-hidden border-2 border-white relative shadow-[3px_3px_0px_#525252] flex-shrink-0">
+        {/* Fixed Top: Brand Header + Branch Switcher + MENU Label */}
+        <div className="flex-shrink-0">
+          {/* Studio Brand Header */}
+          <div className={`h-16 px-4 border-b border-slate-100 flex items-center ${isSidebarCollapsed ? "lg:justify-center justify-between" : "justify-between"}`}>
+            <Link href="/" className={`flex items-center gap-3 min-w-0 ${isSidebarCollapsed ? "lg:justify-center" : ""}`}>
+              <div className="w-9 h-9 rounded-xl overflow-hidden border border-blue-200 relative flex-shrink-0 bg-blue-600">
                 <Image
                   src="/images/monokromlogo.jpeg"
                   alt="Monokrom Hair Studio Logo"
@@ -3224,39 +3742,21 @@ export default function AdminDashboardPage() {
                   className="object-cover"
                 />
               </div>
-              <div>
-                <span className="font-serif text-sm tracking-[0.2em] uppercase font-bold block text-white">
-                  MONOKROM
+              <div className={`min-w-0 ${isSidebarCollapsed ? "lg:hidden" : ""}`}>
+                <span className="text-sm font-bold tracking-tight block text-slate-900 truncate">
+                  Monokrom
                 </span>
-                <span className="text-[10px] tracking-[0.25em] uppercase text-neutral-400 block font-medium">
-                  HAIR STUDIO
+                <span className="text-[11px] text-slate-500 block font-medium truncate">
+                  {roleSubtitle}
                 </span>
               </div>
             </Link>
-
-            {/* Desktop Collapse/Expand Button */}
-            <button
-              type="button"
-              onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-              title={isSidebarCollapsed ? "Perluas Sidebar" : "Kecilkan Sidebar (Ikon Saja)"}
-              className="hidden lg:flex w-8 h-8 items-center justify-center bg-neutral-900 hover:bg-white hover:text-neutral-950 text-white border-2 border-white rounded-xl font-bold text-xs cursor-pointer transition-colors"
-            >
-              {isSidebarCollapsed ? (
-                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M13 5l7 7-7 7M5 5l7 7-7 7" />
-                </svg>
-              ) : (
-                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M11 19l-7-7 7-7m8 14l-7-7 7-7" />
-                </svg>
-              )}
-            </button>
 
             {/* Mobile Close Button */}
             <button
               type="button"
               onClick={() => setIsSidebarOpen(false)}
-              className="lg:hidden w-8 h-8 flex items-center justify-center bg-neutral-900 text-white border-2 border-white rounded-xl font-bold text-sm cursor-pointer"
+              className="lg:hidden w-8 h-8 flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg font-medium text-lg cursor-pointer"
             >
               ×
             </button>
@@ -3264,18 +3764,15 @@ export default function AdminDashboardPage() {
 
           {/* Super Admin Quick Branch Switcher */}
           {user.role === "super_admin" && (
-            <div className={`px-4 mt-3 ${isSidebarCollapsed ? "lg:hidden" : ""}`}>
-              <label className="text-[10px] uppercase tracking-wider font-semibold text-neutral-400 block mb-1.5">
-                FILTER TAMPILAN CABANG:
-              </label>
-              <div className="grid grid-cols-3 gap-1 bg-neutral-900 p-1 rounded-xl border-2 border-white text-[11px] shadow-[3px_3px_0px_#525252]">
+            <div className={`px-4 pt-4 ${isSidebarCollapsed ? "lg:hidden" : ""}`}>
+              <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl text-[11px]">
                 <button
                   type="button"
                   onClick={() => setSelectedBranch("all")}
-                  className={`py-1 rounded-xl font-medium transition-all ${
+                  className={`py-1.5 rounded-lg font-medium transition-all cursor-pointer ${
                     selectedBranch === "all"
-                      ? "bg-white text-neutral-950 font-extrabold rounded-xl"
-                      : "text-neutral-400 hover:text-white"
+                      ? "bg-blue-600 text-white font-semibold shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
                   Semua
@@ -3283,10 +3780,10 @@ export default function AdminDashboardPage() {
                 <button
                   type="button"
                   onClick={() => setSelectedBranch("cabang1")}
-                  className={`py-1 rounded-xl font-medium transition-all ${
+                  className={`py-1.5 rounded-lg font-medium transition-all cursor-pointer ${
                     selectedBranch === "cabang1"
-                      ? "bg-white text-neutral-900 font-bold shadow-[3px_3px_0px_#0a0a0a]"
-                      : "text-neutral-400 hover:text-white"
+                      ? "bg-blue-600 text-white font-semibold shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
                   Studio 1
@@ -3294,10 +3791,10 @@ export default function AdminDashboardPage() {
                 <button
                   type="button"
                   onClick={() => setSelectedBranch("cabang2")}
-                  className={`py-1 rounded-xl font-medium transition-all ${
+                  className={`py-1.5 rounded-lg font-medium transition-all cursor-pointer ${
                     selectedBranch === "cabang2"
-                      ? "bg-white text-neutral-900 font-bold shadow-[3px_3px_0px_#0a0a0a]"
-                      : "text-neutral-400 hover:text-white"
+                      ? "bg-blue-600 text-white font-semibold shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
                   Studio 2
@@ -3306,758 +3803,189 @@ export default function AdminDashboardPage() {
             </div>
           )}
 
-          {/* Navigation Menu */}
-          <nav className={`mt-1 space-y-3 ${isSidebarCollapsed ? "lg:p-2 p-4" : "p-4"}`}>
-            {user.role === "capster" ? (
-              <>
-                <div>
-                  {!isSidebarCollapsed && (
-                    <button
-                      type="button"
-                      onClick={() => toggleCategory("cat_1")}
-                      className="w-full px-3 py-1.5 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 hover:text-white border-b border-neutral-800 cursor-pointer transition-colors"
-                    >
-                      <span>PENGGAJIAN &amp; KEUANGAN</span>
-                      <span className="font-mono text-xs font-bold">{collapsedCategories["cat_1"] ? "+" : "-"}</span>
-                    </button>
-                  )}
-                  {(isSidebarCollapsed || !collapsedCategories["cat_1"]) && (
-                    <div className="space-y-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("payroll");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "payroll"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                      </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>SLIP GAJI</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("kasbon");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "kasbon"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
-                      </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>PENGAJUAN KASBON</span>
-                    </button>
-                  </div>
-                  )}
-                </div>
-                <div>
-                  {!isSidebarCollapsed && (
-                    <button
-                      type="button"
-                      onClick={() => toggleCategory("cat_2")}
-                      className="w-full px-3 py-1.5 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 hover:text-white border-b border-neutral-800 cursor-pointer transition-colors"
-                    >
-                      <span>KINERJA &amp; KEHADIRAN</span>
-                      <span className="font-mono text-xs font-bold">{collapsedCategories["cat_2"] ? "+" : "-"}</span>
-                    </button>
-                  )}
-                  {(isSidebarCollapsed || !collapsedCategories["cat_2"]) && (
-                    <div className="space-y-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("reviews");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "reviews"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
-                      </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>PENILAIAN CAPSTER</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("attendance");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "attendance"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                      </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>RIWAYAT ABSENSI</span>
-                    </button>
-                  </div>
-                  )}
-                </div>
-                </>
-            ) : user.role === "branch_admin" ? (
-              <>
-                <div>
-                  {!isSidebarCollapsed && (
-                    <button
-                      type="button"
-                      onClick={() => toggleCategory("cat_3")}
-                      className="w-full px-3 py-1.5 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 hover:text-white border-b border-neutral-800 cursor-pointer transition-colors"
-                    >
-                      <span>UTAMA</span>
-                      <span className="font-mono text-xs font-bold">{collapsedCategories["cat_3"] ? "+" : "-"}</span>
-                    </button>
-                  )}
-                  {(isSidebarCollapsed || !collapsedCategories["cat_3"]) && (
-                    <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTab("dashboard");
-                      setIsSidebarOpen(false);
-                    }}
-                    className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                      activeTab === "dashboard"
-                        ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                        : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                    }`}
-                  >
-                    <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
-                    </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>DASHBOARD</span>
-                  </button>
-                  )}
-                </div>
-                <div>
-                  {!isSidebarCollapsed && (
-                    <button
-                      type="button"
-                      onClick={() => toggleCategory("cat_4")}
-                      className="w-full px-3 py-1.5 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 hover:text-white border-b border-neutral-800 cursor-pointer transition-colors"
-                    >
-                      <span>OPERASIONAL KASIR</span>
-                      <span className="font-mono text-xs font-bold">{collapsedCategories["cat_4"] ? "+" : "-"}</span>
-                    </button>
-                  )}
-                  {(isSidebarCollapsed || !collapsedCategories["cat_4"]) && (
-                    <div className="space-y-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("bookings");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2" : "justify-between px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "bookings"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                        </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>BOOKING MASUK</span>
-                      </div>
-                      {filteredBookings.filter((b) => b.status === "Menunggu" || b.status === "Terkonfirmasi").length > 0 && (
-                        <span className="px-1.5 py-0.5 text-[9px] font-bold rounded-full bg-amber-400 text-neutral-950">
-                          {filteredBookings.filter((b) => b.status === "Menunggu" || b.status === "Terkonfirmasi").length}
-                        </span>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("pos");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "pos"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
-                      </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>POS (KASIR STUDIO)</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("transactions");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "transactions"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012 2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
-                      </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>RIWAYAT TRANSAKSI</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("customers");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "customers"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
-                      </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>MANAJEMEN CUSTOMER</span>
-                    </button>
-                  </div>
-                  )}
-                </div>
-                <div>
-                  {!isSidebarCollapsed && (
-                    <button
-                      type="button"
-                      onClick={() => toggleCategory("cat_5")}
-                      className="w-full px-3 py-1.5 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 hover:text-white border-b border-neutral-800 cursor-pointer transition-colors"
-                    >
-                      <span>SDM CABANG</span>
-                      <span className="font-mono text-xs font-bold">{collapsedCategories["cat_5"] ? "+" : "-"}</span>
-                    </button>
-                  )}
-                  {(isSidebarCollapsed || !collapsedCategories["cat_5"]) && (
-                    <div className="space-y-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("attendance");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "attendance"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                      </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>ABSENSI CAPSTER</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("kasbon");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "kasbon"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
-                      </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>PENGAJUAN KASBON</span>
-                    </button>
-                  </div>
-                  )}
-                </div>
-                <div>
-                  {!isSidebarCollapsed && (
-                    <button
-                      type="button"
-                      onClick={() => toggleCategory("cat_6")}
-                      className="w-full px-3 py-1.5 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 hover:text-white border-b border-neutral-800 cursor-pointer transition-colors"
-                    >
-                      <span>PAKET &amp; STOK BARANG</span>
-                      <span className="font-mono text-xs font-bold">{collapsedCategories["cat_6"] ? "+" : "-"}</span>
-                    </button>
-                  )}
-                  {(isSidebarCollapsed || !collapsedCategories["cat_6"]) && (
-                    <div className="space-y-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("packages");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "packages"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
-                      </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>MANAJEMEN PAKET</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("inventory");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "inventory"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-                      </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>STOK BARANG</span>
-                    </button>
-                  </div>
-                  )}
-                </div>
-                <div>
-                  {!isSidebarCollapsed && (
-                    <button
-                      type="button"
-                      onClick={() => toggleCategory("cat_7")}
-                      className="w-full px-3 py-1.5 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 hover:text-white border-b border-neutral-800 cursor-pointer transition-colors"
-                    >
-                      <span>KEUANGAN</span>
-                      <span className="font-mono text-xs font-bold">{collapsedCategories["cat_7"] ? "+" : "-"}</span>
-                    </button>
-                  )}
-                  {(isSidebarCollapsed || !collapsedCategories["cat_7"]) && (
-                    <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTab("finance");
-                      setIsSidebarOpen(false);
-                    }}
-                    className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                      activeTab === "finance"
-                        ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                        : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                    }`}
-                  >
-                    <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                    </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>LAPORAN KEUANGAN</span>
-                  </button>
-                  )}
-                </div>
-                </>
-            ) : (
-              <>
-                <div>
-                  {!isSidebarCollapsed && (
-                    <button
-                      type="button"
-                      onClick={() => toggleCategory("cat_8")}
-                      className="w-full px-3 py-1.5 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 hover:text-white border-b border-neutral-800 cursor-pointer transition-colors"
-                    >
-                      <span>UTAMA</span>
-                      <span className="font-mono text-xs font-bold">{collapsedCategories["cat_8"] ? "+" : "-"}</span>
-                    </button>
-                  )}
-                  {(isSidebarCollapsed || !collapsedCategories["cat_8"]) && (
-                    <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTab("dashboard");
-                      setIsSidebarOpen(false);
-                    }}
-                    className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                      activeTab === "dashboard"
-                        ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                        : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                    }`}
-                  >
-                    <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
-                    </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>DASHBOARD</span>
-                  </button>
-                  )}
-                </div>
-                <div>
-                  {!isSidebarCollapsed && (
-                    <button
-                      type="button"
-                      onClick={() => toggleCategory("cat_9")}
-                      className="w-full px-3 py-1.5 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 hover:text-white border-b border-neutral-800 cursor-pointer transition-colors"
-                    >
-                      <span>OPERASIONAL &amp; TRANSAKSI</span>
-                      <span className="font-mono text-xs font-bold">{collapsedCategories["cat_9"] ? "+" : "-"}</span>
-                    </button>
-                  )}
-                  {(isSidebarCollapsed || !collapsedCategories["cat_9"]) && (
-                    <div className="space-y-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("bookings");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2" : "justify-between px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "bookings"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                        </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>BOOKING MASUK</span>
-                      </div>
-                      {filteredBookings.filter((b) => b.status === "Menunggu" || b.status === "Terkonfirmasi").length > 0 && (
-                        <span className="px-1.5 py-0.5 text-[9px] font-bold rounded-full bg-amber-400 text-neutral-950">
-                          {filteredBookings.filter((b) => b.status === "Menunggu" || b.status === "Terkonfirmasi").length}
-                        </span>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("pos");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "pos"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
-                      </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>POS (KASIR STUDIO)</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("transactions");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "transactions"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012 2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
-                      </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>RIWAYAT TRANSAKSI</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("customers");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "customers"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
-                      </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>MANAJEMEN CUSTOMER</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("inventory");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "inventory"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-                      </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>STOK BARANG</span>
-                    </button>
-                  </div>
-                  )}
-                </div>
-                <div>
-                  {!isSidebarCollapsed && (
-                    <button
-                      type="button"
-                      onClick={() => toggleCategory("cat_10")}
-                      className="w-full px-3 py-1.5 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 hover:text-white border-b border-neutral-800 cursor-pointer transition-colors"
-                    >
-                      <span>SDM &amp; CAPSTER</span>
-                      <span className="font-mono text-xs font-bold">{collapsedCategories["cat_10"] ? "+" : "-"}</span>
-                    </button>
-                  )}
-                  {(isSidebarCollapsed || !collapsedCategories["cat_10"]) && (
-                    <div className="space-y-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("capsters");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "capsters"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
-                      </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>MANAJEMEN CAPSTER</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("attendance");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "attendance"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                      </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>ABSENSI CAPSTER</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("reviews");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "reviews"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
-                      </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>PENILAIAN CAPSTER</span>
-                    </button>
-                  </div>
-                  )}
-                </div>
-                <div>
-                  {!isSidebarCollapsed && (
-                    <button
-                      type="button"
-                      onClick={() => toggleCategory("cat_11")}
-                      className="w-full px-3 py-1.5 mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.18em] text-neutral-400 hover:text-white border-b border-neutral-800 cursor-pointer transition-colors"
-                    >
-                      <span>KEUANGAN &amp; PROMO</span>
-                      <span className="font-mono text-xs font-bold">{collapsedCategories["cat_11"] ? "+" : "-"}</span>
-                    </button>
-                  )}
-                  {(isSidebarCollapsed || !collapsedCategories["cat_11"]) && (
-                    <div className="space-y-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("finance");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "finance"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                      </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>LAPORAN KEUANGAN</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("payroll");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "payroll"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                      </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>PAYROLL &amp; REKAP GAJI</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("kasbon");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "kasbon"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
-                      </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>PENGAJUAN KASBON</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab("promos");
-                        setIsSidebarOpen(false);
-                      }}
-                      className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                        activeTab === "promos"
-                          ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                          : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                      }`}
-                    >
-                      <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
-                      </svg>
-                      <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>KODE PROMO &amp; VOUCHER</span>
-                    </button>
-                  </div>
-                  )}
-                </div>
-
-                <div className="pt-2 border-t border-neutral-800 space-y-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTab("general");
-                      setIsSidebarOpen(false);
-                    }}
-                    className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                      activeTab === "general"
-                        ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                        : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                    }`}
-                  >
-                    <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                    </svg>
-                    <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>GENERAL</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveTab("diagnostics");
-                      setIsSidebarOpen(false);
-                      loadDiagnostics();
-                    }}
-                    className={`w-full flex items-center ${isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"} py-2 rounded-xl text-xs font-bold tracking-wider transition-all text-left ${
-                      activeTab === "diagnostics"
-                        ? "bg-white text-neutral-950 border-2 border-white shadow-[3px_3px_0px_#737373] font-extrabold"
-                        : "text-neutral-300 border-2 border-transparent hover:border-neutral-600 hover:bg-neutral-900 hover:text-white"
-                    }`}
-                  >
-                    <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                    </svg>
-                    <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>MONITORING ERROR</span>
-                  </button>
-                </div>
-                </>
-            )}
-          </nav>
+          {!isSidebarCollapsed && (
+            <div className="px-6 pt-4 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              MENU
+            </div>
+          )}
         </div>
 
-        {/* Bottom Navigation & Logout */}
-        <div className={`p-4 border-t-2 border-neutral-800 ${isSidebarCollapsed ? "lg:px-2" : ""}`}>
-          <div className={`flex items-center ${isSidebarCollapsed ? "lg:flex-col lg:gap-2 justify-between" : "justify-between"}`}>
+        {/* Scrollable Middle: Navigation Menu Items Only */}
+        <nav className={`flex-1 overflow-y-auto py-2 space-y-1.5 ${isSidebarCollapsed ? "lg:px-2 px-3" : "px-3"}`}>
+
+            {/* Direct Dashboard Item for Super Admin & Branch Admin */}
+            {user.role !== "capster" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("dashboard");
+                  setIsSidebarOpen(false);
+                }}
+                title={isSidebarCollapsed ? "Dashboard" : undefined}
+                className={`w-full flex items-center ${
+                  isSidebarCollapsed ? "lg:justify-center lg:px-2 gap-3 px-3" : "gap-3 px-3"
+                } py-2.5 rounded-xl text-[13px] transition-colors text-left cursor-pointer ${
+                  activeTab === "dashboard"
+                    ? "bg-blue-50 text-blue-700 font-semibold"
+                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium"
+                }`}
+              >
+                <span className={activeTab === "dashboard" ? "text-blue-600" : "text-slate-400"}>
+                  {icons.dashboard}
+                </span>
+                <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>Dashboard</span>
+              </button>
+            )}
+
+            {/* Collapsible Accordion Menu Groups */}
+            {sidebarGroups.map((group) => {
+              const isGroupActive = group.items.some((item) => item.tab === activeTab);
+              const isOpen = !collapsedCategories[group.id];
+
+              return (
+                <div key={group.id} className="space-y-1">
+                  {!isSidebarCollapsed && (
+                    <button
+                      type="button"
+                      onClick={() => toggleCategory(group.id)}
+                      className={`w-full px-3 py-2.5 rounded-xl flex items-center justify-between text-[13px] transition-colors cursor-pointer ${
+                        isGroupActive
+                          ? "bg-blue-50/80 text-blue-700 font-semibold"
+                          : "text-slate-700 hover:bg-slate-50 hover:text-slate-950 font-medium"
+                      }`}
+                    >
+                      <span className="flex items-center gap-3 min-w-0">
+                        <span className={isGroupActive ? "text-blue-600" : "text-slate-400"}>
+                          {group.icon}
+                        </span>
+                        <span className="truncate">{group.label}</span>
+                      </span>
+                      <svg
+                        className={`w-3.5 h-3.5 transition-transform duration-200 flex-shrink-0 ${
+                          isGroupActive ? "text-blue-500" : "text-slate-400"
+                        } ${
+                          isOpen ? "rotate-180" : ""
+                        }`}
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                        strokeWidth={2}
+                      >
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                      </svg>
+                    </button>
+                  )}
+
+                  {(isSidebarCollapsed || isOpen) && (
+                    <div className={`${isSidebarCollapsed ? "space-y-1" : "pl-4 space-y-0.5"}`}>
+                      {group.items.map((item) => {
+                        const isItemActive = activeTab === item.tab;
+                        return (
+                          <button
+                            key={item.tab}
+                            type="button"
+                            onClick={() => {
+                              setActiveTab(item.tab);
+                              setIsSidebarOpen(false);
+                              item.onSelect?.();
+                            }}
+                            title={isSidebarCollapsed ? item.label : undefined}
+                            className={`w-full flex items-center ${
+                              isSidebarCollapsed ? "lg:justify-center lg:px-2" : "justify-between px-3"
+                            } py-2 rounded-xl text-[13px] transition-colors text-left cursor-pointer ${
+                              isItemActive
+                                ? "bg-blue-50 text-blue-700 font-semibold"
+                                : "text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-medium"
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5 min-w-0">
+                              <span className={isItemActive ? "text-blue-600" : "text-slate-400"}>
+                                {item.icon}
+                              </span>
+                              <span className={`truncate ${isSidebarCollapsed ? "lg:hidden" : ""}`}>
+                                {item.label}
+                              </span>
+                            </span>
+                            {typeof item.badge === "number" && item.badge > 0 && !isSidebarCollapsed && (
+                              <span
+                                className={`px-1.5 py-0.5 text-[10px] font-semibold rounded-full ${
+                                  isItemActive
+                                    ? "bg-blue-600 text-white"
+                                    : "bg-blue-100 text-blue-700"
+                                }`}
+                              >
+                                {item.badge}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+        </nav>
+
+        {/* Fixed Bottom: Logout */}
+        <div className={`flex-shrink-0 p-3 border-t border-slate-200 bg-white ${isSidebarCollapsed ? "lg:px-2" : ""}`}>
+          <button
+            type="button"
+            onClick={handleLogout}
+            title={isSidebarCollapsed ? "Sign Out" : undefined}
+            className={`w-full flex items-center ${
+              isSidebarCollapsed ? "lg:justify-center px-2" : "gap-3 px-3"
+            } py-2.5 rounded-xl text-[13px] font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer`}
+          >
+            <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.9}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+            </svg>
+            <span className={`${isSidebarCollapsed ? "lg:hidden" : ""}`}>Sign Out</span>
+          </button>
+          {!isSidebarCollapsed && (
             <Link
               href="/"
-              className="text-[11px] text-neutral-400 hover:text-white transition-colors"
+              className="mt-1 flex items-center gap-3 px-3 py-1.5 text-[11px] text-slate-400 hover:text-slate-700 transition-colors"
             >
-              ← Ke Beranda
+              <span>← Kembali ke Beranda</span>
             </Link>
-
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="text-[11px] text-rose-400 hover:text-rose-300 font-semibold cursor-pointer"
-            >
-              Keluar Sesi
-            </button>
-          </div>
+          )}
         </div>
       </aside>
 
       {/* =========================================================================
           MAIN CONTENT AREA
       ========================================================================= */}
-      <div className="flex-1 flex flex-col min-h-screen overflow-x-hidden">
+      <div className="flex-1 flex flex-col h-screen min-w-0 overflow-hidden bg-slate-50">
         {/* Top Header Bar */}
-        <header className="h-16 bg-white border-b-2 border-neutral-950 px-4 sm:px-8 flex items-center justify-between sticky top-0 z-30">
+        <header className="h-16 flex-shrink-0 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between z-30">
           <div className="flex items-center gap-3">
+            {/* Mobile Hamburger */}
             <button
+              type="button"
               onClick={() => setIsSidebarOpen(true)}
-              className="lg:hidden p-2 text-neutral-950 bg-white border-2 border-neutral-950 rounded-xl shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none"
+              className="lg:hidden p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+              aria-label="Buka Menu"
             >
-              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
               </svg>
             </button>
 
-            <div>
-              <h2 className="font-serif text-sm sm:text-base font-bold uppercase tracking-wider text-neutral-900">
+            {/* Desktop Sidebar Collapse Toggle (Hamburger style matching Desaka) */}
+            <button
+              type="button"
+              onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+              title={isSidebarCollapsed ? "Perluas Sidebar" : "Kecilkan Sidebar"}
+              className="hidden lg:flex p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+            >
+              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.9}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+            </button>
+
+            <div className="hidden sm:block">
+              <h2 className="text-sm font-bold text-slate-900 leading-tight">
                 {activeTab === "dashboard" && "Dashboard Ringkasan Operasional"}
                 {activeTab === "bookings" && (user.role === "capster" ? "Jadwal Reservasi Booking Pribadi" : "Jadwal & Reservasi Booking Masuk")}
                 {activeTab === "pos" && "Point of Sale (Kasir Studio)"}
@@ -4076,7 +4004,7 @@ export default function AdminDashboardPage() {
                 {activeTab === "inventory" && "Manajemen Stok Barang & Produk"}
                 {activeTab === "kasbon" && (user.role === "capster" ? "Pengajuan & Status Kasbon Pribadi" : "Sistem Persetujuan Kasbon Capster")}
               </h2>
-              <p className="text-[11px] text-neutral-500 hidden sm:block">
+              <p className="text-[11px] text-slate-500">
                 Monokrom Hair Studio Karawang • {user.branchName}
               </p>
             </div>
@@ -4090,9 +4018,9 @@ export default function AdminDashboardPage() {
                   type="button"
                   onClick={() => setIsNotifOpen((prev) => !prev)}
                   title="Notifikasi Operasional"
-                  className="relative w-9 h-9 rounded-xl bg-white hover:bg-neutral-100 text-neutral-950 flex items-center justify-center border-2 border-neutral-950 shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer transition-all"
+                  className="relative w-9 h-9 rounded-xl bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-900 flex items-center justify-center border border-slate-200 cursor-pointer transition-colors"
                 >
-                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.9}>
                     <path
                       strokeLinecap="round"
                       strokeLinejoin="round"
@@ -4100,7 +4028,7 @@ export default function AdminDashboardPage() {
                     />
                   </svg>
                   {totalNotifCount > 0 && (
-                    <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center border border-neutral-950">
+                    <span className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 rounded-full bg-blue-600 text-white text-[10px] font-semibold flex items-center justify-center ring-2 ring-white">
                       {totalNotifCount > 99 ? "99+" : totalNotifCount}
                     </span>
                   )}
@@ -4112,28 +4040,28 @@ export default function AdminDashboardPage() {
                       className="fixed inset-0 z-40"
                       onClick={() => setIsNotifOpen(false)}
                     />
-                    <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-xl border-2 border-neutral-950 shadow-[5px_5px_0px_#0a0a0a] z-50 overflow-hidden">
-                      <div className="px-4 py-3 bg-neutral-950 text-white flex items-center justify-between">
+                    <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl border border-slate-200 shadow-lg z-50 overflow-hidden">
+                      <div className="px-4 py-3 bg-blue-600 text-white flex items-center justify-between">
                         <div>
-                          <h4 className="text-xs font-bold uppercase tracking-wider">
+                          <h4 className="text-xs font-semibold uppercase tracking-wider">
                             Pusat Notifikasi ({totalNotifCount})
                           </h4>
-                          <p className="text-[10px] text-neutral-400">
+                          <p className="text-[10px] text-blue-100">
                             Booking, Kasbon &amp; Keterlambatan Capster
                           </p>
                         </div>
                         <button
                           type="button"
                           onClick={() => setIsNotifOpen(false)}
-                          className="text-neutral-300 hover:text-white text-sm font-bold w-6 h-6 flex items-center justify-center rounded cursor-pointer"
+                          className="text-blue-100 hover:text-white text-sm font-bold w-6 h-6 flex items-center justify-center rounded cursor-pointer"
                         >
                           ×
                         </button>
                       </div>
 
-                      <div className="max-h-96 overflow-y-auto divide-y divide-neutral-200">
+                      <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
                         {totalNotifCount === 0 ? (
-                          <div className="p-6 text-center text-xs text-neutral-500">
+                          <div className="p-6 text-center text-xs text-slate-500">
                             Semua aman! Tidak ada booking menunggu, kasbon pending, atau keterlambatan hari ini.
                           </div>
                         ) : (
@@ -4146,22 +4074,22 @@ export default function AdminDashboardPage() {
                                   setActiveTab("bookings");
                                   setIsNotifOpen(false);
                                 }}
-                                className="w-full text-left px-4 py-3 hover:bg-amber-50 transition-colors flex items-start gap-2.5 cursor-pointer"
+                                className="w-full text-left px-4 py-3 hover:bg-blue-50/50 transition-colors flex items-start gap-2.5 cursor-pointer"
                               >
-                                <span className="mt-1 w-2 h-2 rounded-full bg-amber-500 flex-shrink-0" />
+                                <span className="mt-1.5 w-2 h-2 rounded-full bg-blue-600 flex-shrink-0" />
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center justify-between gap-2">
-                                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700">
+                                    <span className="text-[10px] font-semibold uppercase tracking-wider text-blue-700">
                                       Booking Baru
                                     </span>
-                                    <span className="text-[10px] text-neutral-400">
+                                    <span className="text-[10px] text-slate-400">
                                       {b.branchId === "cabang1" ? "Studio 1" : "Studio 2"}
                                     </span>
                                   </div>
-                                  <p className="text-xs font-bold text-neutral-900 truncate">
+                                  <p className="text-xs font-semibold text-slate-900 truncate">
                                     {b.customerName} — {b.serviceName}
                                   </p>
-                                  <p className="text-[11px] text-neutral-500">
+                                  <p className="text-[11px] text-slate-500">
                                     Jadwal: {b.bookingDate} • {b.bookingTime} WIB
                                   </p>
                                 </div>
@@ -4176,22 +4104,22 @@ export default function AdminDashboardPage() {
                                   setActiveTab("kasbon");
                                   setIsNotifOpen(false);
                                 }}
-                                className="w-full text-left px-4 py-3 hover:bg-blue-50 transition-colors flex items-start gap-2.5 cursor-pointer"
+                                className="w-full text-left px-4 py-3 hover:bg-blue-50/50 transition-colors flex items-start gap-2.5 cursor-pointer"
                               >
-                                <span className="mt-1 w-2 h-2 rounded-full bg-blue-600 flex-shrink-0" />
+                                <span className="mt-1.5 w-2 h-2 rounded-full bg-blue-500 flex-shrink-0" />
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center justify-between gap-2">
-                                    <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700">
+                                    <span className="text-[10px] font-semibold uppercase tracking-wider text-blue-700">
                                       Pengajuan Kasbon
                                     </span>
-                                    <span className="text-[10px] text-neutral-400">
+                                    <span className="text-[10px] text-slate-400">
                                       {k.branchId === "cabang1" ? "Studio 1" : "Studio 2"}
                                     </span>
                                   </div>
-                                  <p className="text-xs font-bold text-neutral-900 truncate">
+                                  <p className="text-xs font-semibold text-slate-900 truncate">
                                     {k.capsterName} — Rp {k.nominal.toLocaleString("id-ID")}
                                   </p>
-                                  <p className="text-[11px] text-neutral-500 truncate">
+                                  <p className="text-[11px] text-slate-500 truncate">
                                     {k.reason} ({k.date})
                                   </p>
                                 </div>
@@ -4206,22 +4134,22 @@ export default function AdminDashboardPage() {
                                   setActiveTab("attendance");
                                   setIsNotifOpen(false);
                                 }}
-                                className="w-full text-left px-4 py-3 hover:bg-rose-50 transition-colors flex items-start gap-2.5 cursor-pointer"
+                                className="w-full text-left px-4 py-3 hover:bg-rose-50/50 transition-colors flex items-start gap-2.5 cursor-pointer"
                               >
-                                <span className="mt-1 w-2 h-2 rounded-full bg-rose-600 flex-shrink-0" />
+                                <span className="mt-1.5 w-2 h-2 rounded-full bg-rose-500 flex-shrink-0" />
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center justify-between gap-2">
-                                    <span className="text-[10px] font-bold uppercase tracking-wider text-rose-700">
+                                    <span className="text-[10px] font-semibold uppercase tracking-wider text-rose-700">
                                       Capster Terlambat
                                     </span>
-                                    <span className="text-[10px] text-neutral-400">
+                                    <span className="text-[10px] text-slate-400">
                                       {a.branchId === "cabang1" ? "Studio 1" : "Studio 2"}
                                     </span>
                                   </div>
-                                  <p className="text-xs font-bold text-neutral-900 truncate">
+                                  <p className="text-xs font-semibold text-slate-900 truncate">
                                     {a.capsterName} ({a.capsterId})
                                   </p>
-                                  <p className="text-[11px] text-neutral-500">
+                                  <p className="text-[11px] text-slate-500">
                                     Masuk pukul {a.clockIn} WIB ({a.date})
                                   </p>
                                 </div>
@@ -4236,34 +4164,37 @@ export default function AdminDashboardPage() {
               </div>
             )}
 
-            <div className="text-right hidden sm:block">
-              <span className="text-xs font-bold block text-neutral-900 leading-tight">
-                {user.name}
-              </span>
-              <span className="text-[10px] text-neutral-500 tracking-wider uppercase block">
-                {user.role === "super_admin" ? "Super Admin" : user.role === "branch_admin" ? "Admin Cabang" : "Barber Staff"}
-              </span>
-            </div>
-            <div className="w-9 h-9 rounded-xl bg-neutral-950 text-white font-bold text-xs flex items-center justify-center border-2 border-neutral-950 shadow-[2px_2px_0px_#525252]">
-              {user.name.charAt(0)}
+            <div className="flex items-center gap-2.5 pl-2">
+              <div className="w-9 h-9 rounded-full bg-blue-50 border border-blue-200 text-blue-700 font-semibold text-xs flex items-center justify-center">
+                {user.name.charAt(0)}
+              </div>
+              <div className="text-left hidden sm:block">
+                <span className="text-xs font-semibold block text-slate-900 leading-tight">
+                  {user.name}
+                </span>
+                <span className="text-[11px] text-slate-500 block">
+                  {user.role === "super_admin" ? "Super Admin" : user.role === "branch_admin" ? "Admin Cabang" : "Capster"}
+                </span>
+              </div>
             </div>
           </div>
         </header>
 
         {/* Dashboard Content Body */}
-        <main className="flex-1 p-3 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 lg:p-8">
+          <div className="max-w-7xl w-full mx-auto">
           {/* =========================================================================
               ALARM BOOKING MASUK (BERULANG SAMPAI DI-ACC)
           ========================================================================= */}
           {user.role !== "capster" && pendingBookingsCount > 0 && (
-            <div className="mb-6 p-4 bg-neutral-950 text-white border-2 border-neutral-950 shadow-[4px_4px_0px_#525252] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div className="mb-6 p-4 bg-blue-50/80 rounded-2xl border border-blue-200 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <span className="w-3 h-3 rounded-full bg-amber-400 animate-ping flex-shrink-0" />
+                <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-ping flex-shrink-0" />
                 <div>
-                  <h4 className="font-serif text-sm font-bold uppercase tracking-wider text-amber-400">
-                    BOOKING BARU MASUK ({pendingBookingsCount} MENUNGGU ACC)
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-blue-900">
+                    Booking Baru Masuk ({pendingBookingsCount} Menunggu ACC)
                   </h4>
-                  <p className="text-xs text-neutral-300 mt-0.5">
+                  <p className="text-xs text-blue-700 mt-0.5">
                     Suara notifikasi akan terus berulang sampai seluruh booking berstatus &ldquo;Menunggu&rdquo; dikonfirmasi (ACC).
                   </p>
                 </div>
@@ -4275,14 +4206,14 @@ export default function AdminDashboardPage() {
                     playOrderChime();
                     showToast("Suara notifikasi diaktifkan!");
                   }}
-                  className="px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-white border-2 border-white rounded-xl text-[11px] font-bold uppercase tracking-wider cursor-pointer"
+                  className="px-3.5 py-2 bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 rounded-xl text-xs font-medium cursor-pointer transition-colors"
                 >
                   Aktifkan / Tes Suara
                 </button>
                 <button
                   type="button"
                   onClick={() => setActiveTab("bookings")}
-                  className="px-4 py-1.5 bg-amber-400 hover:bg-amber-300 text-neutral-950 border-2 border-white rounded-xl text-[11px] font-extrabold uppercase tracking-wider cursor-pointer shadow-[2px_2px_0px_#ffffff]"
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold cursor-pointer shadow-xs transition-colors"
                 >
                   Lihat &amp; ACC Sekarang
                 </button>
@@ -4296,35 +4227,49 @@ export default function AdminDashboardPage() {
             <div className="space-y-6">
               {/* Branch Banner Status for Super Admin */}
               {user.role === "super_admin" && (
-                <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-amber-900">
+                <div className="p-4 bg-blue-50/80 border border-blue-200 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-blue-900">
                   <div className="flex items-center gap-2">
                     
                     <span>
                       Mode <strong>Super Admin</strong> aktif: Anda memiliki otorisasi penuh untuk memantau omset kedua cabang dan menyetujui pengajuan kasbon.
                     </span>
                   </div>
-                  <span className="text-[11px] bg-amber-100 border border-amber-300 text-amber-800 px-2.5 py-1 rounded-xl font-bold">
+                  <span className="text-[11px] bg-zinc-200 border border-zinc-300 text-zinc-800 px-2.5 py-1 rounded-xl font-bold">
                     Akses Multi-Cabang
                   </span>
                 </div>
               )}
 
               {/* KPI Stat Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TOTAL OMSET HARI INI
                   </span>
                   <div className="text-2xl font-bold tracking-tight text-neutral-900 mt-2 font-serif">
                     Rp {currentIncome.toLocaleString("id-ID")}
                   </div>
-                  <span className="text-[11px] text-emerald-600 font-semibold flex items-center gap-1 mt-1">
-                    <span>↑ +18.4%</span>
-                    <span className="text-neutral-400 font-normal">dari hari kemarin</span>
+                  <span className={`text-[11px] font-semibold flex items-center gap-1 mt-1 ${
+                    incomeGrowthPct === null
+                      ? "text-neutral-500"
+                      : incomeGrowthPct >= 0
+                      ? "text-emerald-600"
+                      : "text-rose-600"
+                  }`}>
+                    {incomeGrowthPct === null ? (
+                      <span className="font-normal">
+                        {todayPaidTransactions.filter((t) => (effectiveBranch === "all" ? true : t.branchId === effectiveBranch)).length} transaksi lunas hari ini
+                      </span>
+                    ) : (
+                      <>
+                        <span>{incomeGrowthPct >= 0 ? `↑ +${incomeGrowthPct}%` : `↓ ${incomeGrowthPct}%`}</span>
+                        <span className="text-neutral-400 font-normal">dari hari kemarin</span>
+                      </>
+                    )}
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     PELANGGAN DILAYANI
                   </span>
@@ -4336,7 +4281,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     CAPSTER BERTUGAS
                   </span>
@@ -4353,7 +4298,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     STATUS KASBON BERJALAN
                   </span>
@@ -4370,13 +4315,13 @@ export default function AdminDashboardPage() {
               {user.role === "super_admin" && selectedBranch === "all" && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   {/* Studio 1 Box */}
-                  <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <div className="bg-white p-6 rounded-2xl border border-zinc-200/80 shadow-sm">
                     <div className="flex items-center justify-between border-b border-neutral-100 pb-4">
                       <div>
                         <span className="text-[10px] uppercase tracking-wider font-bold text-neutral-400">CABANG 1</span>
                         <h3 className="font-serif text-lg font-bold text-neutral-900 mt-0.5">Syeh Quro, Karawang</h3>
                       </div>
-                      <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-xl border border-emerald-200">
+                      <span className="text-xs font-bold text-emerald-600 bg-zinc-100 px-2.5 py-1 rounded-xl border border-zinc-200">
                         Rp {incomeC1.toLocaleString("id-ID")}
                       </span>
                     </div>
@@ -4401,13 +4346,13 @@ export default function AdminDashboardPage() {
                   </div>
 
                   {/* Studio 2 Box */}
-                  <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <div className="bg-white p-6 rounded-2xl border border-zinc-200/80 shadow-sm">
                     <div className="flex items-center justify-between border-b border-neutral-100 pb-4">
                       <div>
                         <span className="text-[10px] uppercase tracking-wider font-bold text-neutral-400">CABANG 2</span>
                         <h3 className="font-serif text-lg font-bold text-neutral-900 mt-0.5">Telukjambe, Karawang</h3>
                       </div>
-                      <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-xl border border-emerald-200">
+                      <span className="text-xs font-bold text-emerald-600 bg-zinc-100 px-2.5 py-1 rounded-xl border border-zinc-200">
                         Rp {incomeC2.toLocaleString("id-ID")}
                       </span>
                     </div>
@@ -4434,7 +4379,7 @@ export default function AdminDashboardPage() {
               )}
 
               {/* Live Queue & Quick POS Trigger */}
-              <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+              <div className="bg-white p-6 rounded-2xl border border-zinc-200/80 shadow-sm">
                 <div className="flex items-center justify-between mb-4">
                   <div>
                     <h3 className="font-serif text-base font-bold text-neutral-900">Antrean &amp; Sesi Potong Berjalan</h3>
@@ -4444,7 +4389,7 @@ export default function AdminDashboardPage() {
                     <button
                       type="button"
                       onClick={() => setActiveTab("pos")}
-                      className="px-4 py-2 bg-neutral-900 text-white text-xs font-bold rounded-xl hover:bg-neutral-800 transition-colors cursor-pointer"
+                      className="px-4 py-2 bg-blue-600 text-white text-xs font-semibold rounded-xl hover:bg-blue-700 transition-colors cursor-pointer"
                     >
                       + Buka Kasir POS
                     </button>
@@ -4462,11 +4407,11 @@ export default function AdminDashboardPage() {
                       .map((cap, idx) => {
                         const activeBkg = bookings.find(
                           (b) =>
-                            b.capsterName.toLowerCase().includes(cap.name.split(" ")[0].toLowerCase()) &&
+                            normalizeCapsterName(b.capsterName) === normalizeCapsterName(cap.name) &&
                             b.status === "Sedang Dilayani"
                         );
                         return (
-                          <div key={cap.id} className="p-4 border-2 border-neutral-950 rounded-xl border-2 border-neutral-950 bg-white">
+                          <div key={cap.id} className="p-4 border border-zinc-200 rounded-2xl bg-white">
                             <div className="flex items-center justify-between text-xs mb-2">
                               <span className="font-bold text-neutral-900">
                                 Kursi {idx + 1} — {cap.name.split(" ")[0]}
@@ -4474,8 +4419,8 @@ export default function AdminDashboardPage() {
                               <span
                                 className={`px-2 py-0.5 rounded-xl text-[10px] font-bold ${
                                   activeBkg
-                                    ? "bg-amber-100 text-amber-800"
-                                    : "bg-emerald-100 text-emerald-800"
+                                    ? "bg-zinc-200 text-zinc-800"
+                                    : "bg-zinc-100 text-zinc-800 border border-zinc-200"
                                 }`}
                               >
                                 {activeBkg ? "Sedang Cukur" : "Tersedia"}
@@ -4502,7 +4447,7 @@ export default function AdminDashboardPage() {
           {activeTab === "bookings" && (
             <div className="space-y-6">
               {/* Header & Action Bar */}
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                 <div>
                   <div className="flex items-center gap-2">
                     
@@ -4512,8 +4457,8 @@ export default function AdminDashboardPage() {
                     <span
                       className={`text-[10px] font-bold px-2.5 py-0.5 rounded-xl uppercase tracking-wider ${
                         user.role === "super_admin"
-                          ? "bg-amber-100 text-amber-800 border border-amber-200"
-                          : "bg-blue-100 text-blue-800 border border-blue-200"
+                          ? "bg-zinc-100 text-zinc-800 border border-zinc-200"
+                          : "bg-zinc-100 text-zinc-700 border border-zinc-200"
                       }`}
                     >
                       {user.role === "super_admin" ? "Semua Cabang (Super Admin)" : user.branchName}
@@ -4530,24 +4475,24 @@ export default function AdminDashboardPage() {
 
                 <div className="flex items-center gap-2">
                   {user.role === "capster" && (
-                    <div className="flex bg-neutral-100 p-1 rounded-xl border-2 border-neutral-950 text-xs font-bold">
+                    <div className="flex bg-neutral-100 p-1 rounded-xl border border-zinc-200 text-xs font-bold">
                       <button
                         type="button"
                         onClick={() => setCapsterBookingViewMode("my")}
                         className={`px-3 py-1.5 rounded-xl transition-all cursor-pointer ${
                           capsterBookingViewMode === "my"
-                            ? "bg-neutral-900 text-white shadow-[3px_3px_0px_#0a0a0a]"
+                            ? "bg-blue-600 text-white shadow-xs"
                             : "text-neutral-600 hover:text-neutral-900"
                         }`}
                       >
-                        Booking Saya ({bookings.filter(b => b.branchId === user.branch && b.capsterName.toLowerCase().includes(user.name.split(" ")[0].toLowerCase())).length})
+                        Booking Saya ({bookings.filter((b) => b.branchId === user.branch && normalizeCapsterName(b.capsterName) === normalizeCapsterName(user.name)).length})
                       </button>
                       <button
                         type="button"
                         onClick={() => setCapsterBookingViewMode("all")}
                         className={`px-3 py-1.5 rounded-xl transition-all cursor-pointer ${
                           capsterBookingViewMode === "all"
-                            ? "bg-neutral-900 text-white shadow-[3px_3px_0px_#0a0a0a]"
+                            ? "bg-blue-600 text-white shadow-xs"
                             : "text-neutral-600 hover:text-neutral-900"
                         }`}
                       >
@@ -4559,7 +4504,7 @@ export default function AdminDashboardPage() {
                   <button
                     type="button"
                     onClick={() => setIsAddBookingOpen(true)}
-                    className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all flex items-center gap-2 shadow-[3px_3px_0px_#0a0a0a] cursor-pointer"
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl border border-blue-600 text-xs font-bold shadow-xs active:scale-[0.99] transition-all flex items-center gap-2 shadow-xs cursor-pointer"
                   >
                     <span>+ Tambah Booking Manual</span>
                   </button>
@@ -4568,7 +4513,7 @@ export default function AdminDashboardPage() {
 
               {/* Anti-Clash Warning Bar if there is collision */}
               {filteredBookings.some((b) => isSlotClashing(b)) && (
-                <div className="p-4 bg-amber-50 border-2 border-amber-400 text-amber-950 rounded-xl text-xs flex items-center justify-between gap-3 shadow-[3px_3px_0px_#0a0a0a]">
+                <div className="p-4 bg-zinc-100 border border-zinc-200 text-zinc-800 rounded-xl text-xs flex items-center justify-between gap-3 shadow-xs">
                   <div className="flex items-center gap-2.5">
                     
                     <div>
@@ -4578,17 +4523,17 @@ export default function AdminDashboardPage() {
                       </span>
                     </div>
                   </div>
-                  <span className="px-2.5 py-1 bg-amber-200 text-amber-900 rounded-xl font-bold text-[10px] uppercase">
+                  <span className="px-2.5 py-1 bg-zinc-200 text-zinc-900 rounded-xl font-bold text-[10px] uppercase">
                     Periksa Jadwal
                   </span>
                 </div>
               )}
 
               {/* KPI Metrics for Bookings */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
-                    TOTAL RESERVASI HARI INI
+                    TOTAL RESERVASI
                   </span>
                   <div className="text-2xl font-bold text-neutral-900 mt-2 font-serif">
                     {filteredBookings.length} Customer
@@ -4598,7 +4543,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-amber-600 block">
                     MENUNGGU KONFIRMASI
                   </span>
@@ -4610,7 +4555,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-emerald-600 block">
                     TERKONFIRMASI (SIAP DATANG)
                   </span>
@@ -4622,7 +4567,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-blue-600 block">
                     SEDANG DICUKUR / DILAYANI
                   </span>
@@ -4635,8 +4580,37 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
 
+              {/* Booking View Mode Switcher (Daftar vs Monitor Slot Jam) */}
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="inline-flex bg-white p-1 rounded-xl border border-zinc-200 shadow-xs text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setBookingViewMode("list")}
+                    className={`px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                      bookingViewMode === "list"
+                        ? "bg-blue-600 text-white shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Daftar Booking ({filteredBookings.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBookingViewMode("slots")}
+                    className={`px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                      bookingViewMode === "slots"
+                        ? "bg-blue-600 text-white shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Monitor Slot Jam
+                  </button>
+                </div>
+              </div>
+
               {/* Time Slots Visualization / Anti-Bertumpuk Grid */}
-              <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+              {bookingViewMode === "slots" && (
+              <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                 <div className="flex items-center justify-between pb-3 border-b border-neutral-100 mb-3">
                   <div>
                     <h4 className="font-serif text-sm font-bold text-neutral-900">
@@ -4675,9 +4649,9 @@ export default function AdminDashboardPage() {
                         key={slot}
                         className={`p-2.5 rounded-xl border text-center transition-all ${
                           isClash
-                            ? "bg-rose-50 border-rose-300 text-rose-900"
+                            ? "bg-zinc-100 border-zinc-300 text-zinc-900"
                             : isBusy
-                            ? "bg-amber-50/80 border-amber-300 text-amber-900"
+                            ? "bg-zinc-100 border-zinc-200 text-zinc-800"
                             : "bg-neutral-50 border-neutral-200 text-neutral-600"
                         }`}
                       >
@@ -4702,9 +4676,10 @@ export default function AdminDashboardPage() {
                   })}
                 </div>
               </div>
+              )}
 
               {/* Filter & Search Bar */}
-              <div className="bg-white p-4 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] space-y-3">
+              <div className="bg-white p-4 rounded-xl border border-zinc-200 shadow-sm space-y-3">
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
                   {/* Search Input */}
                   <div className="relative flex-1">
@@ -4716,7 +4691,7 @@ export default function AdminDashboardPage() {
                       value={bookingSearchQuery}
                       onChange={(e) => setBookingSearchQuery(e.target.value)}
                       placeholder="Cari nama customer, no WhatsApp, layanan, atau capster..."
-                      className="w-full pl-9 pr-4 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 transition-all bg-neutral-50/50"
+                      className="w-full pl-9 pr-4 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900 transition-all bg-neutral-50/50"
                     />
                     {bookingSearchQuery && (
                       <button
@@ -4739,9 +4714,9 @@ export default function AdminDashboardPage() {
                           key={st}
                           type="button"
                           onClick={() => setBookingFilterStatus(st)}
-                          className={`px-3 py-1.5 rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer flex-shrink-0 ${
+                          className={`px-3 py-1.5 rounded-xl border border-zinc-200 text-xs font-bold shadow-xs active:scale-[0.99] transition-all cursor-pointer flex-shrink-0 ${
                             bookingFilterStatus === st
-                              ? "bg-neutral-900 text-white shadow-[3px_3px_0px_#0a0a0a]"
+                              ? "bg-blue-600 text-white shadow-xs"
                               : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
                           }`}
                         >
@@ -4763,7 +4738,7 @@ export default function AdminDashboardPage() {
                       onClick={() => setSelectedBranch("all")}
                       className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         selectedBranch === "all"
-                          ? "bg-amber-400 text-neutral-950 font-bold shadow-[2px_2px_0px_#0a0a0a]"
+                          ? "bg-blue-600 text-white font-semibold shadow-xs"
                           : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
                       }`}
                     >
@@ -4774,7 +4749,7 @@ export default function AdminDashboardPage() {
                       onClick={() => setSelectedBranch("cabang1")}
                       className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         selectedBranch === "cabang1"
-                          ? "bg-amber-400 text-neutral-950 font-bold shadow-[2px_2px_0px_#0a0a0a]"
+                          ? "bg-blue-600 text-white font-semibold shadow-xs"
                           : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
                       }`}
                     >
@@ -4785,7 +4760,7 @@ export default function AdminDashboardPage() {
                       onClick={() => setSelectedBranch("cabang2")}
                       className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         selectedBranch === "cabang2"
-                          ? "bg-amber-400 text-neutral-950 font-bold shadow-[2px_2px_0px_#0a0a0a]"
+                          ? "bg-blue-600 text-white font-semibold shadow-xs"
                           : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
                       }`}
                     >
@@ -4796,7 +4771,7 @@ export default function AdminDashboardPage() {
               </div>
 
               {/* Bookings Table */}
-              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+              <div className="bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden">
                 <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
                   <div>
                     <h4 className="font-serif text-sm font-bold text-neutral-900">
@@ -4810,7 +4785,7 @@ export default function AdminDashboardPage() {
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase font-semibold text-slate-600 tracking-wider">
                       <tr>
                         <th className="p-3.5">ID &amp; Waktu</th>
                         <th className="p-3.5">Pelanggan</th>
@@ -4819,7 +4794,7 @@ export default function AdminDashboardPage() {
                         <th className="p-3.5 text-right">Aksi</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y-2 divide-neutral-200 text-neutral-700">
+                    <tbody className="divide-y divide-slate-100 text-neutral-700">
                       {filteredBookings.length === 0 ? (
                         <tr>
                           <td colSpan={5} className="p-8 text-center text-neutral-400 text-xs">
@@ -4833,7 +4808,7 @@ export default function AdminDashboardPage() {
                             <tr
                               key={bkg.id}
                               className={`transition-colors hover:bg-neutral-50/70 ${
-                                clashing ? "bg-amber-50/40" : ""
+                                clashing ? "bg-zinc-50" : ""
                               }`}
                             >
                               <td className="p-3.5 whitespace-nowrap">
@@ -4856,14 +4831,14 @@ export default function AdminDashboardPage() {
                                 <span
                                   className={`px-2.5 py-0.5 rounded-xl border border-neutral-950 text-[10px] font-bold uppercase ${
                                     bkg.status === "Terkonfirmasi"
-                                      ? "bg-emerald-100 text-emerald-900"
+                                      ? "bg-zinc-900 text-white"
                                       : bkg.status === "Menunggu"
-                                      ? "bg-amber-200 text-neutral-950"
+                                      ? "bg-zinc-200 text-zinc-900"
                                       : bkg.status === "Sedang Dilayani"
-                                      ? "bg-blue-100 text-blue-900"
+                                      ? "bg-zinc-100 text-zinc-800"
                                       : bkg.status === "Selesai"
                                       ? "bg-neutral-100 text-neutral-800"
-                                      : "bg-rose-100 text-rose-900"
+                                      : "bg-zinc-200 text-zinc-900"
                                   }`}
                                 >
                                   {bkg.status}
@@ -4874,7 +4849,7 @@ export default function AdminDashboardPage() {
                                   <button
                                     type="button"
                                     onClick={() => setSelectedBookingDetail(bkg)}
-                                    className="px-2.5 py-1 bg-white hover:bg-neutral-100 text-neutral-950 border-2 border-neutral-950 rounded-xl text-[10px] font-extrabold uppercase cursor-pointer shadow-[2px_2px_0px_#0a0a0a]"
+                                    className="px-2.5 py-1 bg-white hover:bg-neutral-100 text-neutral-950 border border-zinc-200 rounded-xl text-[10px] font-extrabold uppercase cursor-pointer shadow-xs"
                                   >
                                     Detail
                                   </button>
@@ -4883,7 +4858,7 @@ export default function AdminDashboardPage() {
                                     <button
                                       type="button"
                                       onClick={() => updateBookingStatus(bkg.id, "Terkonfirmasi")}
-                                      className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white border-2 border-neutral-950 rounded-xl text-[10px] font-extrabold uppercase cursor-pointer shadow-[2px_2px_0px_#0a0a0a]"
+                                      className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white border border-zinc-200 rounded-xl text-[10px] font-extrabold uppercase cursor-pointer shadow-xs"
                                     >
                                       ACC
                                     </button>
@@ -4893,7 +4868,7 @@ export default function AdminDashboardPage() {
                                     <button
                                       type="button"
                                       onClick={() => updateBookingStatus(bkg.id, "Sedang Dilayani", bkg)}
-                                      className="px-2.5 py-1 bg-neutral-950 hover:bg-neutral-800 text-white border-2 border-neutral-950 rounded-xl text-[10px] font-extrabold uppercase cursor-pointer shadow-[2px_2px_0px_#525252]"
+                                      className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white border border-blue-600 rounded-xl text-[10px] font-extrabold uppercase cursor-pointer shadow-xs"
                                     >
                                       Layani
                                     </button>
@@ -4903,7 +4878,7 @@ export default function AdminDashboardPage() {
                                     <button
                                       type="button"
                                       onClick={() => updateBookingStatus(bkg.id, "Selesai")}
-                                      className="px-2.5 py-1 bg-neutral-950 hover:bg-neutral-800 text-white border-2 border-neutral-950 rounded-xl text-[10px] font-extrabold uppercase cursor-pointer"
+                                      className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white border border-blue-600 rounded-xl text-[10px] font-extrabold uppercase cursor-pointer"
                                     >
                                       Selesai
                                     </button>
@@ -4921,9 +4896,9 @@ export default function AdminDashboardPage() {
             </div>
           )}
           {activeTab === "pos" && posErrorState && (
-            <div className="max-w-md mx-auto bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] p-6 space-y-4">
+            <div className="max-w-md mx-auto bg-white rounded-xl border border-zinc-200 shadow-sm p-6 space-y-4">
               <div className="flex items-center justify-between">
-                <span className="px-2.5 py-1 bg-rose-100 text-rose-800 border border-rose-300 rounded-xl text-[10px] font-mono font-bold">
+                <span className="px-2.5 py-1 bg-zinc-200 text-zinc-900 border border-zinc-300 rounded-xl text-[10px] font-mono font-bold">
                   {posErrorState.code}
                 </span>
                 <span className="text-[10px] font-mono text-neutral-500">{posErrorState.errorId}</span>
@@ -4938,7 +4913,7 @@ export default function AdminDashboardPage() {
                     setPosMountedReady(false);
                     refreshWorkspaceFromDb();
                   }}
-                  className="py-2.5 px-3 bg-neutral-950 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold cursor-pointer"
+                  className="py-2.5 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl border border-blue-600 text-xs font-bold cursor-pointer"
                 >
                   Coba Muat Ulang
                 </button>
@@ -4951,7 +4926,7 @@ export default function AdminDashboardPage() {
                       setTimeout(() => setDiagCopied(false), 2500);
                     }).catch(() => {});
                   }}
-                  className="py-2.5 px-3 bg-neutral-100 hover:bg-neutral-200 text-neutral-900 rounded-xl border-2 border-neutral-950 text-xs font-bold cursor-pointer"
+                  className="py-2.5 px-3 bg-neutral-100 hover:bg-neutral-200 text-neutral-900 rounded-xl border border-zinc-200 text-xs font-bold cursor-pointer"
                 >
                   {diagCopied ? "Laporan Disalin" : "Salin Laporan"}
                 </button>
@@ -4961,21 +4936,47 @@ export default function AdminDashboardPage() {
 
           {activeTab === "pos" && !posErrorState && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* Left Catalogue (8 Cols) */}
-              <div className="lg:col-span-8 space-y-6">
+              {/* Left Catalogue (7 Cols) */}
+              <div className="lg:col-span-7 space-y-5">
+                {/* POS Category Filter Pills (Tablet-friendly, prevents vertical stacking) */}
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 bg-white p-2 rounded-2xl border border-zinc-200/80 shadow-sm">
+                  {(
+                    [
+                      { id: "all", label: "Semua" },
+                      { id: "service", label: "Layanan" },
+                      { id: "addon", label: "Add-On" },
+                      { id: "product", label: "Produk Retail" },
+                    ] as const
+                  ).map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setPosCatalogTab(cat.id)}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex-shrink-0 ${
+                        posCatalogTab === cat.id
+                          ? "bg-blue-600 text-white shadow-xs"
+                          : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                      }`}
+                    >
+                      {cat.label}
+                    </button>
+                  ))}
+                </div>
+
                 {posSuccessMsg && (
-                  <div className="p-4 bg-emerald-50 border border-emerald-300 text-emerald-800 rounded-xl text-xs font-bold flex items-center justify-between">
+                  <div className="p-4 bg-zinc-100 border border-zinc-200 text-emerald-800 rounded-xl text-xs font-bold flex items-center justify-between">
                     <span> {posSuccessMsg}</span>
                     <button onClick={() => setPosSuccessMsg("")} className="text-emerald-950"></button>
                   </div>
                 )}
 
                 {/* Services Section */}
-                <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                {(posCatalogTab === "all" || posCatalogTab === "service") && (
+                <div className="bg-white p-5 sm:p-6 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <h3 className="font-serif text-base font-bold text-neutral-900 mb-4">
                     Katalog Layanan Potong &amp; Perawatan
                   </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
                     {packageList.filter((srv) => !String(srv.id || "").startsWith("ADD-") && String(srv.duration || "").toLowerCase() !== "add-on").length === 0 ? (
                       <div className="sm:col-span-3 p-6 text-center bg-neutral-50 border border-dashed border-neutral-200 rounded-xl text-xs text-neutral-500">
                         Belum ada paket layanan. Tambahkan paket di menu Manajemen Paket agar tampil di POS.
@@ -4995,7 +4996,7 @@ export default function AdminDashboardPage() {
                                 type: "service",
                               })
                             }
-                            className="p-3.5 border-2 border-neutral-950 rounded-xl text-left hover:border-neutral-900 hover:bg-neutral-50 transition-all cursor-pointer flex flex-col justify-between group"
+                            className="p-3.5 border border-zinc-200 rounded-xl text-left hover:border-neutral-900 hover:bg-neutral-50 transition-all cursor-pointer flex flex-col justify-between group"
                           >
                             <span className="text-xs font-semibold text-neutral-900 group-hover:text-black">
                               {srv.name}
@@ -5011,10 +5012,11 @@ export default function AdminDashboardPage() {
                     )}
                   </div>
                 </div>
+                )}
 
                 {/* Add-On Services Section (Khusus Layanan Starts From) */}
-                {packageList.some((srv) => String(srv.id || "").startsWith("ADD-") || String(srv.duration || "").toLowerCase() === "add-on") && (
-                  <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                {(posCatalogTab === "all" || posCatalogTab === "addon") && packageList.some((srv) => String(srv.id || "").startsWith("ADD-") || String(srv.duration || "").toLowerCase() === "add-on") && (
+                  <div className="bg-white p-5 sm:p-6 rounded-2xl border border-zinc-200/80 shadow-sm">
                     <div className="flex items-center justify-between mb-4">
                       <div>
                         <h3 className="font-serif text-base font-bold text-neutral-900">
@@ -5024,11 +5026,11 @@ export default function AdminDashboardPage() {
                           Tambahan biaya untuk layanan Hair Coloring, Highlights, Bleaching, Cornrow, &amp; Braid Box.
                         </p>
                       </div>
-                      <span className="px-2.5 py-0.5 bg-amber-100 text-amber-900 border border-amber-200 rounded-xl text-[10px] font-bold uppercase tracking-wider">
+                      <span className="px-2.5 py-0.5 bg-zinc-100 text-zinc-800 border border-zinc-200 rounded-xl text-[10px] font-bold uppercase tracking-wider">
                         Add-On
                       </span>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
                       {packageList
                         .filter((srv) => String(srv.id || "").startsWith("ADD-") || String(srv.duration || "").toLowerCase() === "add-on")
                         .map((addon) => (
@@ -5043,7 +5045,7 @@ export default function AdminDashboardPage() {
                                 type: "service",
                               })
                             }
-                            className="p-3.5 border border-amber-200 bg-amber-50/30 rounded-xl text-left hover:border-neutral-900 hover:bg-amber-50 transition-all cursor-pointer flex flex-col justify-between group"
+                            className="p-3.5 border border-amber-200 bg-zinc-50/60 rounded-xl text-left hover:border-neutral-900 hover:bg-amber-50 transition-all cursor-pointer flex flex-col justify-between group"
                           >
                             <span className="text-xs font-semibold text-neutral-900 group-hover:text-black">
                               {addon.name}
@@ -5061,11 +5063,12 @@ export default function AdminDashboardPage() {
                 )}
 
                 {/* Products Section */}
-                <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                {(posCatalogTab === "all" || posCatalogTab === "product") && (
+                <div className="bg-white p-5 sm:p-6 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <h3 className="font-serif text-base font-bold text-neutral-900 mb-4">
                     Katalog Produk Styling &amp; Retail
                   </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
                     {stockList.filter((s) => s.branchId === activePosBranch && s.stock > 0).length === 0 ? (
                       <div className="sm:col-span-3 p-6 text-center bg-neutral-50 border border-dashed border-neutral-200 rounded-xl text-xs text-neutral-500">
                         Belum ada produk dengan stok tersedia di {activePosBranch === "cabang1" ? "Studio 1 — Syeh Quro" : "Studio 2 — Telukjambe"}. Tambahkan barang di menu Stok Barang.
@@ -5085,7 +5088,7 @@ export default function AdminDashboardPage() {
                                 type: "product",
                               })
                             }
-                            className="p-3.5 border-2 border-neutral-950 rounded-xl text-left hover:border-neutral-900 hover:bg-neutral-50 transition-all cursor-pointer flex flex-col justify-between group"
+                            className="p-3.5 border border-zinc-200 rounded-xl text-left hover:border-neutral-900 hover:bg-neutral-50 transition-all cursor-pointer flex flex-col justify-between group"
                           >
                             <div>
                               <span className="text-xs font-semibold text-neutral-900 group-hover:text-black block">
@@ -5106,19 +5109,20 @@ export default function AdminDashboardPage() {
                     )}
                   </div>
                 </div>
+                )}
               </div>
 
-              {/* Right Order Bill / Cart (4 Cols) */}
-              <div className="lg:col-span-4 bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] sticky top-20">
-                <div className="flex items-center justify-between pb-3 border-b border-neutral-200">
-                  <h3 className="font-serif text-base font-bold text-neutral-900">Nota Transaksi</h3>
-                  <span className="text-[11px] bg-neutral-100 text-neutral-600 px-2 py-0.5 rounded-xl font-bold">
+              {/* Right Order Bill / Cart (5 Cols — spacious for tablet/desktop typing) */}
+              <div className="lg:col-span-5 bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-sm lg:sticky lg:top-4 lg:max-h-[calc(100vh-6.5rem)] lg:overflow-y-auto">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+                  <h3 className="text-base font-bold text-slate-900">Nota Transaksi</h3>
+                  <span className="text-xs bg-blue-50 text-blue-700 border border-blue-200 px-2.5 py-0.5 rounded-xl font-semibold">
                     {cart.length} Item
                   </span>
                 </div>
 
                 {/* Form Inputs Customer & Capster */}
-                <div className="space-y-3 mt-4 text-xs">
+                <div className="space-y-3.5 mt-4 text-xs">
                   {user.role === "super_admin" && (
                     <div>
                       <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
@@ -5135,15 +5139,30 @@ export default function AdminDashboardPage() {
                           setSelectedCapsterPos("");
                           setCart((prev) => prev.filter((item) => item.type !== "product"));
                         }}
-                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs font-bold focus:outline-none focus:border-neutral-900 bg-neutral-50"
+                        className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs font-bold focus:outline-none focus:border-neutral-900 bg-neutral-50"
                       >
                         <option value="cabang1">Studio 1 — Syeh Quro</option>
                         <option value="cabang2">Studio 2 — Telukjambe</option>
                       </select>
                     </div>
                   )}
+                  {activeBookingIdPos && (
+                    <div className="flex items-center justify-between px-3 py-1.5 bg-amber-50 border border-amber-300 rounded-xl text-[11px]">
+                      <span className="font-bold text-amber-900">
+                        Terhubung Booking: <span className="font-mono">{activeBookingIdPos}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveBookingIdPos(null)}
+                        title="Lepas keterkaitan booking"
+                        className="text-amber-700 hover:text-amber-950 font-bold cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  )}
                   <div>
-                    <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    <label className="block text-[11px] uppercase font-semibold text-slate-600 mb-1.5">
                       Nama Pelanggan:
                     </label>
                     <input
@@ -5151,12 +5170,12 @@ export default function AdminDashboardPage() {
                       value={customerName}
                       onChange={(e) => setCustomerName(e.target.value)}
                       placeholder="Contoh: Mas Krisna"
-                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
+                      className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    <label className="block text-[11px] uppercase font-semibold text-slate-600 mb-1.5">
                       No. Telepon / WhatsApp (Loyalty):
                     </label>
                     <input
@@ -5175,12 +5194,12 @@ export default function AdminDashboardPage() {
                         }
                       }}
                       placeholder="Contoh: 081234567890"
-                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
+                      className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm font-mono text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10"
                     />
                     {cleanPosPhone.length >= 6 && (
                       matchedLoyaltyCustomer ? (
                         matchedLoyaltyCustomer.stampsCount >= loyaltyTarget ? (
-                          <div className="mt-2 p-3 bg-amber-50 border-2 border-neutral-950 rounded-xl space-y-2">
+                          <div className="mt-2 p-3 bg-amber-50 border border-zinc-200 rounded-xl space-y-2">
                             <div className="flex items-center justify-between text-[11px] font-bold text-neutral-950">
                               <span>Member: {matchedLoyaltyCustomer.name}</span>
                               <span className="px-2 py-0.5 bg-neutral-950 text-white rounded-xl">
@@ -5194,9 +5213,9 @@ export default function AdminDashboardPage() {
                               <button
                                 type="button"
                                 onClick={() => setRedeemLoyaltyFree(true)}
-                                className={`py-1.5 px-2 rounded-xl border-2 border-neutral-950 text-[10px] font-bold cursor-pointer transition-all ${
+                                className={`py-1.5 px-2 rounded-xl border border-zinc-200 text-[10px] font-bold cursor-pointer transition-all ${
                                   redeemLoyaltyFree
-                                    ? "bg-neutral-950 text-white"
+                                    ? "bg-blue-600 text-white"
                                     : "bg-white text-neutral-900 hover:bg-neutral-100"
                                 }`}
                               >
@@ -5205,9 +5224,9 @@ export default function AdminDashboardPage() {
                               <button
                                 type="button"
                                 onClick={() => setRedeemLoyaltyFree(false)}
-                                className={`py-1.5 px-2 rounded-xl border-2 border-neutral-950 text-[10px] font-bold cursor-pointer transition-all ${
+                                className={`py-1.5 px-2 rounded-xl border border-zinc-200 text-[10px] font-bold cursor-pointer transition-all ${
                                   !redeemLoyaltyFree
-                                    ? "bg-neutral-950 text-white"
+                                    ? "bg-blue-600 text-white"
                                     : "bg-white text-neutral-900 hover:bg-neutral-100"
                                 }`}
                               >
@@ -5222,7 +5241,7 @@ export default function AdminDashboardPage() {
                           </div>
                         ) : (
                           <div className="mt-1.5 space-y-1">
-                            <div className="px-2.5 py-1.5 bg-emerald-50 border border-emerald-300 rounded-xl text-[11px] font-bold text-emerald-800 flex items-center justify-between">
+                            <div className="px-2.5 py-1.5 bg-zinc-100 border border-zinc-200 rounded-xl text-[11px] font-bold text-emerald-800 flex items-center justify-between">
                               <span>Member: {matchedLoyaltyCustomer.name}</span>
                               <span>{matchedLoyaltyCustomer.stampsCount} / {loyaltyTarget} Cap (kurang {loyaltyTarget - matchedLoyaltyCustomer.stampsCount}x)</span>
                             </div>
@@ -5250,7 +5269,7 @@ export default function AdminDashboardPage() {
                     <select
                       value={selectedCapsterPos}
                       onChange={(e) => setSelectedCapsterPos(e.target.value)}
-                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                      className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
                     >
                       <option value="">-- Pilih Capster --</option>
                       {registeredCapsters
@@ -5304,7 +5323,7 @@ export default function AdminDashboardPage() {
                             type="button"
                             disabled={isCheckingOut}
                             onClick={() => removeFromCart(firstIdx)}
-                            className="w-6 h-6 rounded-xl bg-white border-2 border-neutral-950 text-neutral-700 hover:bg-neutral-100 font-bold flex items-center justify-center cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            className="w-6 h-6 rounded-xl bg-white border border-zinc-200 text-neutral-700 hover:bg-neutral-100 font-bold flex items-center justify-center cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             title="Kurangi 1"
                           >
                             -
@@ -5316,7 +5335,7 @@ export default function AdminDashboardPage() {
                             type="button"
                             disabled={isCheckingOut}
                             onClick={() => addToCart(item)}
-                            className="w-6 h-6 rounded-xl bg-white border-2 border-neutral-950 text-neutral-700 hover:bg-neutral-100 font-bold flex items-center justify-center cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            className="w-6 h-6 rounded-xl bg-white border border-zinc-200 text-neutral-700 hover:bg-neutral-100 font-bold flex items-center justify-center cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             title="Tambah 1"
                           >
                             +
@@ -5328,7 +5347,7 @@ export default function AdminDashboardPage() {
                               if (checkoutLockRef.current || isCheckingOut) return;
                               setCart((prev) => prev.filter((c) => c.id !== item.id));
                             }}
-                            className="w-6 h-6 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 font-bold flex items-center justify-center ml-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            className="w-6 h-6 rounded-xl bg-zinc-100 text-zinc-600 hover:bg-zinc-200 font-bold flex items-center justify-center ml-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             title="Hapus item"
                           >
                             ×
@@ -5350,13 +5369,13 @@ export default function AdminDashboardPage() {
                       value={promoCodeInput}
                       onChange={(e) => setPromoCodeInput(e.target.value.toUpperCase())}
                       placeholder="Contoh: MONOHEMAT / PROMO35K"
-                      className="flex-1 px-2.5 py-1.5 border-2 border-neutral-950 rounded-xl text-xs font-mono font-bold uppercase focus:outline-none focus:border-neutral-900"
+                      className="flex-1 px-2.5 py-1.5 border border-zinc-200 rounded-xl text-xs font-mono font-bold uppercase focus:outline-none focus:border-neutral-900"
                     />
                     {appliedPromo ? (
                       <button
                         type="button"
                         onClick={handleRemovePromo}
-                        className="px-2.5 py-1.5 bg-rose-100 text-rose-700 hover:bg-rose-200 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                        className="px-2.5 py-1.5 bg-zinc-100 text-zinc-700 hover:bg-zinc-200 rounded-xl text-xs font-bold transition-all cursor-pointer"
                       >
                         Batal
                       </button>
@@ -5364,12 +5383,55 @@ export default function AdminDashboardPage() {
                       <button
                         type="button"
                         onClick={handleApplyPromo}
-                        className="px-3 py-1.5 bg-neutral-900 text-white hover:bg-neutral-800 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                        className="px-3 py-1.5 bg-blue-600 text-white hover:bg-blue-700 rounded-xl text-xs font-bold transition-all cursor-pointer"
                       >
                         Terapkan
                       </button>
                     )}
                   </div>
+
+                  {/* Voucher Aktif Siap Klik */}
+                  {(() => {
+                    const availablePosPromos = promoList.filter(
+                      (p) => p.isActive && (p.branchId === "all" || p.branchId === activePosBranch)
+                    );
+                    if (availablePosPromos.length === 0) return null;
+                    return (
+                      <div className="mt-2.5">
+                        <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block mb-1.5">
+                          Voucher Tersedia (Klik untuk pakai):
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {availablePosPromos.map((p) => {
+                            const isSelected = appliedPromo?.id === p.id;
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() =>
+                                  isSelected ? handleRemovePromo() : applyPromoByCode(p.code)
+                                }
+                                title={`${p.title} (Min. Rp ${p.minOrder.toLocaleString("id-ID")})`}
+                                className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition-colors cursor-pointer flex items-center gap-1.5 ${
+                                  isSelected
+                                    ? "bg-blue-600 text-white border-blue-600 shadow-xs"
+                                    : "bg-blue-50/70 text-blue-700 border-blue-200 hover:bg-blue-100"
+                                }`}
+                              >
+                                <span className="font-mono font-bold">{p.code}</span>
+                                <span className={isSelected ? "text-blue-100" : "text-blue-500"}>•</span>
+                                <span>
+                                  {p.type === "percentage"
+                                    ? `${p.discountValue}%`
+                                    : `Rp ${p.discountValue.toLocaleString("id-ID")}`}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {promoFeedback.text && (
                     <p
@@ -5384,7 +5446,7 @@ export default function AdminDashboardPage() {
                   )}
 
                   {appliedPromo && (
-                    <div className="mt-2 p-2 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] text-emerald-900 flex items-center justify-between">
+                    <div className="mt-2 p-2 bg-zinc-100 border border-zinc-200 rounded-xl text-[11px] text-emerald-900 flex items-center justify-between">
                       <div>
                         <strong className="block font-mono">{appliedPromo.code}</strong>
                         <span className="text-[10px] text-emerald-700">{appliedPromo.title}</span>
@@ -5435,10 +5497,10 @@ export default function AdminDashboardPage() {
                             setSplitAmount1(Math.floor(finalTotalCart / 2));
                           }
                         }}
-                        className={`py-1.5 text-xs font-bold rounded-xl border transition-all cursor-pointer ${
+                        className={`py-2.5 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
                           paymentMethod === m
-                            ? "bg-neutral-900 text-white border-neutral-900"
-                            : "bg-neutral-50 text-neutral-700 border-neutral-200 hover:bg-neutral-100"
+                            ? "bg-blue-600 text-white border-blue-600"
+                            : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
                         }`}
                       >
                         {m}
@@ -5447,7 +5509,7 @@ export default function AdminDashboardPage() {
                   </div>
 
                   {paymentMethod === "Split" && finalTotalCart > 0 && (
-                    <div className="mb-4 p-3 bg-amber-50/70 border-2 border-neutral-950 rounded-xl space-y-2.5 text-xs">
+                    <div className="mb-4 p-3 bg-zinc-50 border border-zinc-200 rounded-xl space-y-2.5 text-xs">
                       <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-700 block">
                         Rincian Split Payment (Total: Rp {finalTotalCart.toLocaleString("id-ID")})
                       </span>
@@ -5464,7 +5526,7 @@ export default function AdminDashboardPage() {
                                 setSplitMethod2(fallback);
                               }
                             }}
-                            className="w-full px-2.5 py-1.5 border-2 border-neutral-950 rounded-xl bg-white font-bold text-xs"
+                            className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-xl bg-white font-bold text-xs"
                           >
                             <option value="QRIS">QRIS</option>
                             <option value="Tunai">Tunai</option>
@@ -5482,7 +5544,7 @@ export default function AdminDashboardPage() {
                               setSplitAmount1(val);
                             }}
                             placeholder="150.000"
-                            className="w-full px-2.5 py-1.5 border-2 border-neutral-950 rounded-xl bg-white font-bold text-xs text-right"
+                            className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-xl bg-white font-bold text-xs text-right"
                           />
                         </div>
                       </div>
@@ -5499,7 +5561,7 @@ export default function AdminDashboardPage() {
                                 setSplitMethod1(fallback);
                               }
                             }}
-                            className="w-full px-2.5 py-1.5 border-2 border-neutral-950 rounded-xl bg-white font-bold text-xs"
+                            className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-xl bg-white font-bold text-xs"
                           >
                             <option value="QRIS">QRIS</option>
                             <option value="Tunai">Tunai</option>
@@ -5520,7 +5582,7 @@ export default function AdminDashboardPage() {
                     type="button"
                     onClick={processTransaction}
                     disabled={cart.length === 0 || isCheckingOut}
-                    className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold uppercase tracking-wider rounded-xl transition-all shadow-[4px_4px_0px_#0a0a0a] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                    className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold uppercase tracking-wider rounded-xl transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                   >
                     {isCheckingOut ? "Memproses..." : "Selesaikan Transaksi & Cetak"}
                   </button>
@@ -5535,7 +5597,7 @@ export default function AdminDashboardPage() {
           {activeTab === "transactions" && (
             <div className="space-y-6">
               {/* Branch & Mode Header Notice */}
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                 <div>
                   <div className="flex items-center gap-2">
                     
@@ -5545,8 +5607,8 @@ export default function AdminDashboardPage() {
                     <span
                       className={`text-[10px] font-bold px-2.5 py-0.5 rounded-xl uppercase tracking-wider ${
                         user.role === "super_admin"
-                          ? "bg-amber-100 text-amber-800 border border-amber-200"
-                          : "bg-blue-100 text-blue-800 border border-blue-200"
+                          ? "bg-zinc-100 text-zinc-800 border border-zinc-200"
+                          : "bg-zinc-100 text-zinc-700 border border-zinc-200"
                       }`}
                     >
                       {user.role === "super_admin" ? "Super Admin (Semua Cabang)" : user.branchName}
@@ -5563,14 +5625,14 @@ export default function AdminDashboardPage() {
                   <button
                     type="button"
                     onClick={() => setActiveTab("pos")}
-                    className="px-3.5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all flex items-center gap-2 shadow-[3px_3px_0px_#0a0a0a] cursor-pointer"
+                    className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl border border-blue-600 text-xs font-bold shadow-xs active:scale-[0.99] transition-all flex items-center gap-2 shadow-xs cursor-pointer"
                   >
                     <span>+ Transaksi Baru (POS)</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setIsAddExpenseModalOpen(true)}
-                    className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[3px_3px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all flex items-center gap-2 cursor-pointer"
+                    className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl border border-zinc-200 text-xs font-bold shadow-xs active:scale-[0.99] transition-all flex items-center gap-2 cursor-pointer"
                   >
                     <span>+ Catatan Pengeluaran</span>
                   </button>
@@ -5599,7 +5661,7 @@ export default function AdminDashboardPage() {
                       link.click();
                       document.body.removeChild(link);
                     }}
-                    className="px-3 py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none border-2 border-neutral-950 transition-all flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-xl border border-zinc-200 text-xs font-bold shadow-xs active:scale-[0.99] border border-zinc-200 transition-all flex items-center gap-1.5 cursor-pointer"
                   >
                     <span>Ekspor CSV</span>
                   </button>
@@ -5608,7 +5670,7 @@ export default function AdminDashboardPage() {
 
               {/* KPI Cards for Transactions */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TOTAL TRANSAKSI
                   </span>
@@ -5620,7 +5682,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TOTAL OMSET TRANSAKSI
                   </span>
@@ -5632,7 +5694,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TRANSAKSI NON-TUNAI (QRIS &amp; TF)
                   </span>
@@ -5646,7 +5708,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TRANSAKSI TUNAI (CASH)
                   </span>
@@ -5660,7 +5722,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TOTAL PENGELUARAN
                   </span>
@@ -5674,7 +5736,7 @@ export default function AdminDashboardPage() {
               </div>
 
               {/* Filter & Search Bar */}
-              <div className="bg-white p-4 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] space-y-3">
+              <div className="bg-white p-4 rounded-xl border border-zinc-200 shadow-sm space-y-3">
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
                   {/* Search Input */}
                   <div className="relative flex-1">
@@ -5686,7 +5748,7 @@ export default function AdminDashboardPage() {
                       value={trxSearchQuery}
                       onChange={(e) => setTrxSearchQuery(e.target.value)}
                       placeholder="Cari nomor invoice, nama pelanggan, capster, atau layanan..."
-                      className="w-full pl-9 pr-4 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 transition-all bg-neutral-50/50"
+                      className="w-full pl-9 pr-4 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900 transition-all bg-neutral-50/50"
                     />
                     {trxSearchQuery && (
                       <button
@@ -5708,11 +5770,11 @@ export default function AdminDashboardPage() {
                         key={m}
                         type="button"
                         onClick={() => setTrxPaymentFilter(m)}
-                        className={`px-3 py-1.5 rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer flex-shrink-0 ${
+                        className={`px-3 py-1.5 rounded-xl border border-zinc-200 text-xs font-bold shadow-xs active:scale-[0.99] transition-all cursor-pointer flex-shrink-0 ${
                           trxPaymentFilter === m
                             ? m === "Pengeluaran"
-                              ? "bg-rose-600 text-white shadow-[3px_3px_0px_#0a0a0a]"
-                              : "bg-neutral-900 text-white shadow-[3px_3px_0px_#0a0a0a]"
+                              ? "bg-blue-600 text-white shadow-xs"
+                              : "bg-blue-600 text-white shadow-xs"
                             : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
                         }`}
                       >
@@ -5739,9 +5801,9 @@ export default function AdminDashboardPage() {
                       key={opt.id}
                       type="button"
                       onClick={() => setTrxDateFilterMode(opt.id)}
-                      className={`px-2.5 py-1 rounded-xl border-2 border-neutral-950 text-[11px] font-bold transition-all cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-xl border border-zinc-200 text-[11px] font-bold transition-all cursor-pointer ${
                         trxDateFilterMode === opt.id
-                          ? "bg-neutral-950 text-white"
+                          ? "bg-blue-600 text-white"
                           : "bg-neutral-100 text-neutral-700 hover:bg-neutral-200"
                       }`}
                     >
@@ -5776,7 +5838,7 @@ export default function AdminDashboardPage() {
                       onClick={() => setSelectedBranch("all")}
                       className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         selectedBranch === "all"
-                          ? "bg-amber-400 text-neutral-950 font-bold shadow-[2px_2px_0px_#0a0a0a]"
+                          ? "bg-blue-600 text-white font-semibold shadow-xs"
                           : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
                       }`}
                     >
@@ -5787,7 +5849,7 @@ export default function AdminDashboardPage() {
                       onClick={() => setSelectedBranch("cabang1")}
                       className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         selectedBranch === "cabang1"
-                          ? "bg-amber-400 text-neutral-950 font-bold shadow-[2px_2px_0px_#0a0a0a]"
+                          ? "bg-blue-600 text-white font-semibold shadow-xs"
                           : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
                       }`}
                     >
@@ -5798,7 +5860,7 @@ export default function AdminDashboardPage() {
                       onClick={() => setSelectedBranch("cabang2")}
                       className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         selectedBranch === "cabang2"
-                          ? "bg-amber-400 text-neutral-950 font-bold shadow-[2px_2px_0px_#0a0a0a]"
+                          ? "bg-blue-600 text-white font-semibold shadow-xs"
                           : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
                       }`}
                     >
@@ -5810,7 +5872,7 @@ export default function AdminDashboardPage() {
 
               {/* Transactions Data Table */}
               {trxPaymentFilter !== "Pengeluaran" && (
-              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+              <div className="bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden">
                 <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
                   <div>
                     <h4 className="font-serif text-sm font-bold text-neutral-900">
@@ -5824,7 +5886,7 @@ export default function AdminDashboardPage() {
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase font-semibold text-slate-600 tracking-wider">
                       <tr>
                         <th className="p-3.5">No. Invoice</th>
                         <th className="p-3.5">Waktu</th>
@@ -5838,7 +5900,7 @@ export default function AdminDashboardPage() {
                         <th className="p-3.5 text-right">Aksi</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y-2 divide-neutral-200 text-neutral-700">
+                    <tbody className="divide-y divide-slate-100 text-neutral-700">
                       {filteredTransactions.length === 0 ? (
                         <tr>
                           <td colSpan={10} className="p-8 text-center text-neutral-400 text-xs">
@@ -5858,7 +5920,7 @@ export default function AdminDashboardPage() {
                               <span
                                 className={`px-2 py-0.5 rounded-xl text-[10px] font-bold ${
                                   trx.branchId === "cabang1"
-                                    ? "bg-amber-100 text-amber-900 border border-amber-200"
+                                    ? "bg-zinc-100 text-zinc-800 border border-zinc-200"
                                     : "bg-indigo-100 text-indigo-900 border border-indigo-200"
                                 }`}
                               >
@@ -5889,7 +5951,7 @@ export default function AdminDashboardPage() {
                                   trx.paymentMethod === "QRIS"
                                     ? "bg-blue-50 text-blue-700 border border-blue-200"
                                     : trx.paymentMethod === "Tunai"
-                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                    ? "bg-zinc-100 text-emerald-700 border border-zinc-200"
                                     : trx.paymentMethod.startsWith("Split")
                                     ? "bg-amber-50 text-amber-800 border border-amber-200"
                                     : "bg-purple-50 text-purple-700 border border-purple-200"
@@ -5911,7 +5973,7 @@ export default function AdminDashboardPage() {
                               <button
                                 type="button"
                                 onClick={() => setSelectedReceipt(trx)}
-                                className="px-2.5 py-1 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-[11px] font-bold transition-all cursor-pointer shadow-[2px_2px_0px_#0a0a0a]"
+                                className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-[11px] font-bold transition-all cursor-pointer shadow-xs"
                               >
                                 Struk
                               </button>
@@ -5922,12 +5984,27 @@ export default function AdminDashboardPage() {
                     </tbody>
                   </table>
                 </div>
+                {hasMoreTransactions && (
+                  <div className="p-4 border-t border-neutral-200 bg-neutral-50 flex items-center justify-between">
+                    <span className="text-xs text-neutral-500">
+                      Menampilkan {transactions.length} transaksi terbaru. Masih ada riwayat lebih lama di database.
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isLoadingMoreTrx}
+                      onClick={loadMoreTransactions}
+                      className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      {isLoadingMoreTrx ? "Memuat..." : "Muat Transaksi Lebih Lama"}
+                    </button>
+                  </div>
+                )}
               </div>
               )}
 
               {/* Expenses Table inside Riwayat Transaksi */}
               {(trxPaymentFilter === "all" || trxPaymentFilter === "Pengeluaran") && (
-              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+              <div className="bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden">
                 <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
                   <div>
                     <h4 className="font-serif text-sm font-bold text-neutral-900">
@@ -5940,7 +6017,7 @@ export default function AdminDashboardPage() {
                   <button
                     type="button"
                     onClick={() => setIsAddExpenseModalOpen(true)}
-                    className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] cursor-pointer"
+                    className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl border border-zinc-200 text-xs font-bold shadow-xs cursor-pointer"
                   >
                     + Catatan Pengeluaran
                   </button>
@@ -5948,7 +6025,7 @@ export default function AdminDashboardPage() {
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-neutral-950 text-white text-[10px] uppercase font-bold">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 text-[10px] uppercase font-semibold">
                       <tr>
                         <th className="p-3.5">Tanggal</th>
                         <th className="p-3.5">Cabang</th>
@@ -5983,7 +6060,7 @@ export default function AdminDashboardPage() {
                               <button
                                 type="button"
                                 onClick={() => handleDeleteExpense(exp)}
-                                className="px-3 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border-2 border-neutral-950 rounded-xl text-[11px] font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer"
+                                className="px-3 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-zinc-200 rounded-xl text-[11px] font-bold shadow-xs active:scale-[0.99] transition-all cursor-pointer"
                               >
                                 Hapus
                               </button>
@@ -6005,7 +6082,7 @@ export default function AdminDashboardPage() {
           {activeTab === "finance" && (
             <div className="space-y-6">
               {/* Period Filter Bar (Harian / Mingguan / Bulanan) */}
-              <div className="bg-white p-4 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="bg-white p-4 rounded-xl border border-zinc-200 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 mr-1">
                     PERIODE LAPORAN:
@@ -6021,10 +6098,10 @@ export default function AdminDashboardPage() {
                       key={mode.id}
                       type="button"
                       onClick={() => setFinancePeriodMode(mode.id)}
-                      className={`px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider rounded-xl border-2 border-neutral-950 transition-all cursor-pointer ${
+                      className={`px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider rounded-xl border border-zinc-200 transition-all cursor-pointer ${
                         financePeriodMode === mode.id
                           ? "bg-neutral-950 text-white shadow-none translate-x-[1px] translate-y-[1px]"
-                          : "bg-white text-neutral-950 hover:bg-neutral-100 shadow-[2px_2px_0px_#0a0a0a]"
+                          : "bg-white text-neutral-950 hover:bg-neutral-100 shadow-xs"
                       }`}
                     >
                       {mode.label}
@@ -6042,7 +6119,7 @@ export default function AdminDashboardPage() {
                         type="date"
                         value={financeSelectedDate}
                         onChange={(e) => e.target.value && setFinanceSelectedDate(e.target.value)}
-                        className="px-3 py-1.5 bg-neutral-50 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-950 focus:outline-none"
+                        className="px-3 py-1.5 bg-neutral-50 border border-zinc-200 rounded-xl text-xs font-bold text-neutral-950 focus:outline-none"
                       />
                     </div>
                   )}
@@ -6056,7 +6133,7 @@ export default function AdminDashboardPage() {
                         type="date"
                         value={financeSelectedDate}
                         onChange={(e) => e.target.value && setFinanceSelectedDate(e.target.value)}
-                        className="px-3 py-1.5 bg-neutral-50 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-950 focus:outline-none"
+                        className="px-3 py-1.5 bg-neutral-50 border border-zinc-200 rounded-xl text-xs font-bold text-neutral-950 focus:outline-none"
                       />
                     </div>
                   )}
@@ -6066,7 +6143,7 @@ export default function AdminDashboardPage() {
                       <select
                         value={financeSelectedMonth}
                         onChange={(e) => setFinanceSelectedMonth(Number(e.target.value))}
-                        className="px-3 py-1.5 bg-neutral-50 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-950 focus:outline-none cursor-pointer"
+                        className="px-3 py-1.5 bg-neutral-50 border border-zinc-200 rounded-xl text-xs font-bold text-neutral-950 focus:outline-none cursor-pointer"
                       >
                         {MONTH_NAMES_ID.map((name, idx) => (
                           <option key={name} value={idx + 1}>
@@ -6077,7 +6154,7 @@ export default function AdminDashboardPage() {
                       <select
                         value={financeSelectedYear}
                         onChange={(e) => setFinanceSelectedYear(Number(e.target.value))}
-                        className="px-3 py-1.5 bg-neutral-50 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-950 focus:outline-none cursor-pointer"
+                        className="px-3 py-1.5 bg-neutral-50 border border-zinc-200 rounded-xl text-xs font-bold text-neutral-950 focus:outline-none cursor-pointer"
                       >
                         {financeAvailableYears.map((yr) => (
                           <option key={yr} value={yr}>
@@ -6088,15 +6165,15 @@ export default function AdminDashboardPage() {
                     </div>
                   )}
 
-                  <span className="px-2.5 py-1.5 bg-neutral-100 border-2 border-neutral-950 text-[11px] font-mono font-bold text-neutral-900">
-                    {financePeriodLabel} ({financeFilteredTransactions.length} TRX)
+                  <span className="px-2.5 py-1.5 bg-neutral-100 border border-zinc-200 text-[11px] font-mono font-bold text-neutral-900">
+                    {financePeriodLabel} ({financeTrxCountDisplay} TRX)
                   </span>
                 </div>
               </div>
 
               {/* Financial KPI Summary */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TOTAL PENDAPATAN KOTOR ({financePeriodMode === "daily" ? "HARIAN" : financePeriodMode === "weekly" ? "MINGGUAN" : "BULANAN"})
                   </span>
@@ -6108,7 +6185,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     BAGI HASIL / KOMISI CAPSTER
                   </span>
@@ -6118,31 +6195,31 @@ export default function AdminDashboardPage() {
                   <span className="text-xs text-neutral-500 mt-1 block">Berdasarkan skema komisi masing-masing capster</span>
                 </div>
 
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
-                    PENGELUARAN &amp; GAJI DIBAYAR
+                    PENGELUARAN, HPP &amp; GAJI
                   </span>
                   <div className="text-2xl font-bold text-rose-600 mt-2 font-serif">
-                    Rp {(financeExpense + financePayrollBasePaid).toLocaleString("id-ID")}
+                    Rp {(financeExpense + financeCogs + financePayrollBasePaid).toLocaleString("id-ID")}
                   </div>
                   <span className="text-xs text-neutral-500 mt-1 block">
-                    Ops Rp {financeExpense.toLocaleString("id-ID")} • Gaji Pokok Rp {financePayrollBasePaid.toLocaleString("id-ID")}
+                    Ops Rp {financeExpense.toLocaleString("id-ID")} • HPP Rp {financeCogs.toLocaleString("id-ID")} • Gaji Rp {financePayrollBasePaid.toLocaleString("id-ID")}
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     ESTIMASI LABA BERSIH STUDIO
                   </span>
                   <div className={`text-2xl font-bold mt-2 font-serif ${financeNetProfit >= 0 ? "text-emerald-600" : "text-rose-600"}`}>
                     {financeNetProfit < 0 ? "-" : ""}Rp {Math.abs(financeNetProfit).toLocaleString("id-ID")}
                   </div>
-                  <span className="text-xs text-neutral-500 mt-1 block">Pendapatan - komisi - gaji pokok - pengeluaran</span>
+                  <span className="text-xs text-neutral-500 mt-1 block">Pendapatan - komisi - HPP produk - gaji - ops</span>
                 </div>
               </div>
 
               {/* Transactions Table in Finance */}
-              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+              <div className="bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden">
                 <div className="p-5 border-b border-neutral-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                   <div>
                     <h3 className="font-serif text-base font-bold text-neutral-900">
@@ -6156,14 +6233,14 @@ export default function AdminDashboardPage() {
                     <button
                       type="button"
                       onClick={() => setActiveTab("transactions")}
-                      className="px-3.5 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
+                      className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
                     >
                       Buka Riwayat Lengkap
                     </button>
                     <button
                       type="button"
                       onClick={handleExportFinanceCsv}
-                      className="px-3.5 py-1.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 text-xs font-bold rounded-xl border-2 border-neutral-950 transition-colors cursor-pointer"
+                      className="px-3.5 py-1.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 text-xs font-bold rounded-xl border border-zinc-200 transition-colors cursor-pointer"
                     >
                       Ekspor CSV
                     </button>
@@ -6172,7 +6249,7 @@ export default function AdminDashboardPage() {
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase font-semibold text-slate-600 tracking-wider">
                       <tr>
                         <th className="p-3.5">ID Transaksi</th>
                         <th className="p-3.5">Tanggal</th>
@@ -6188,7 +6265,7 @@ export default function AdminDashboardPage() {
                         <th className="p-3.5 text-right">Struk</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y-2 divide-neutral-200 text-neutral-700">
+                    <tbody className="divide-y divide-slate-100 text-neutral-700">
                       {financeFilteredTransactions.length === 0 ? (
                         <tr>
                           <td colSpan={12} className="p-8 text-center text-xs font-semibold text-neutral-500">
@@ -6212,7 +6289,7 @@ export default function AdminDashboardPage() {
                               <td className="p-3.5 whitespace-nowrap">
                                 <span className="font-semibold text-neutral-900 block">{t.capsterName}</span>
                                 {t.isOvertime && (
-                                  <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold">
+                                  <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-zinc-200 text-zinc-800 text-[9px] font-bold">
                                     Luar Jam
                                   </span>
                                 )}
@@ -6297,7 +6374,7 @@ export default function AdminDashboardPage() {
           {activeTab === "attendance" && (
             <div className="space-y-6">
               {/* Rules & Policy Notice */}
-              <div className="p-4 bg-neutral-900 text-white rounded-xl border border-neutral-800 shadow-[3px_3px_0px_#0a0a0a] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+              <div className="p-4 bg-neutral-900 text-white rounded-xl border border-neutral-800 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
                 <div className="flex items-center gap-3">
                   
                   <div>
@@ -6319,7 +6396,7 @@ export default function AdminDashboardPage() {
 
               {/* Form Presensi Masuk Pagi (Card Interaktif) */}
               {user.role === "capster" ? (
-                <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-6 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
@@ -6338,7 +6415,7 @@ export default function AdminDashboardPage() {
                       </p>
                     </div>
 
-                    <div className="bg-neutral-50 p-3.5 rounded-xl border-2 border-neutral-950 text-xs w-full sm:w-auto text-left sm:text-right">
+                    <div className="bg-neutral-50 p-3.5 rounded-xl border border-zinc-200 text-xs w-full sm:w-auto text-left sm:text-right">
                       <span className="text-[10px] uppercase font-bold text-neutral-400 block">ID RESMI ANDA</span>
                       <span className="font-mono font-bold text-sm text-neutral-900 block">{user.capsterId || "MKS-01"}</span>
                       <span className="text-[11px] text-neutral-600 block">{user.name}</span>
@@ -6346,7 +6423,7 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
               ) : user.role === "branch_admin" ? (
-                <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-6 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <div className="border-b border-neutral-200 pb-4 mb-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
                     <div>
                       <h3 className="font-serif text-base font-bold text-neutral-900">
@@ -6362,7 +6439,7 @@ export default function AdminDashboardPage() {
                   </div>
 
                   {clockInSuccess && (
-                    <div className="mb-4 p-3 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xl text-xs font-bold">
+                    <div className="mb-4 p-3 bg-zinc-100 border border-zinc-200 text-emerald-900 rounded-xl text-xs font-bold">
                       {clockInSuccess}
                     </div>
                   )}
@@ -6385,7 +6462,7 @@ export default function AdminDashboardPage() {
                           onChange={(e) =>
                             setClockInForm({ capsterId: e.target.value.toUpperCase() })
                           }
-                          className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs bg-white font-semibold focus:outline-none focus:border-neutral-900 mb-3"
+                          className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs bg-white font-semibold focus:outline-none focus:border-neutral-900 mb-3"
                         >
                           <option value="">-- Pilih Nama / ID Capster --</option>
                           {registeredCapsters
@@ -6409,7 +6486,7 @@ export default function AdminDashboardPage() {
                               setClockInForm({ capsterId: e.target.value.toUpperCase() })
                             }
                             placeholder="Contoh: MKS-01"
-                            className="flex-1 px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs font-mono font-bold uppercase focus:outline-none focus:border-neutral-900"
+                            className="flex-1 px-3 py-2 border border-zinc-200 rounded-xl text-xs font-mono font-bold uppercase focus:outline-none focus:border-neutral-900"
                           />
                         </div>
                         <span className="text-[10px] text-neutral-400 mt-1 block">
@@ -6419,7 +6496,7 @@ export default function AdminDashboardPage() {
 
                       {/* Detected Capster Card */}
                       {clockInForm.capsterId && (
-                        <div className="p-3.5 bg-neutral-50 border-2 border-neutral-950 rounded-xl text-xs">
+                        <div className="p-3.5 bg-neutral-50 border border-zinc-200 rounded-xl text-xs">
                           <span className="text-[10px] uppercase font-bold text-neutral-400 block mb-1">
                             DATA CAPSTER TERDETEKSI:
                           </span>
@@ -6438,7 +6515,7 @@ export default function AdminDashboardPage() {
                               <div>
                                 <strong className="text-sm text-neutral-900 block font-serif">{cap.name}</strong>
                                 <span className="text-neutral-500 text-[11px] block">{cap.role} • {cap.branchName}</span>
-                                <span className="mt-1 inline-block px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-xl text-[9px] font-bold">
+                                <span className="mt-1 inline-block px-2 py-0.5 bg-zinc-100 text-zinc-800 border border-zinc-200 rounded-xl text-[9px] font-bold">
                                   Terverifikasi Resmi
                                 </span>
                               </div>
@@ -6466,7 +6543,7 @@ export default function AdminDashboardPage() {
                               muted
                               className="w-full h-full object-cover"
                             />
-                            <div className="absolute top-2 left-2 bg-rose-600 text-white text-[9px] px-2 py-0.5 rounded-xl font-bold uppercase tracking-wider flex items-center gap-1 animate-pulse">
+                            <div className="absolute top-2 left-2 bg-zinc-900 text-white text-[9px] px-2 py-0.5 rounded-xl font-bold uppercase tracking-wider flex items-center gap-1 animate-pulse">
                               <span className="w-1.5 h-1.5 rounded-full bg-white" />
                               <span>LIVE CAMERA</span>
                             </div>
@@ -6531,7 +6608,7 @@ export default function AdminDashboardPage() {
                               <button
                                 type="button"
                                 onClick={startLiveCamera}
-                                className="px-4 py-2 bg-white text-neutral-900 hover:bg-neutral-100 rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer transition-all shadow-[3px_3px_0px_#0a0a0a] flex items-center gap-1.5"
+                                className="px-4 py-2 bg-white text-neutral-900 hover:bg-neutral-100 rounded-xl border border-zinc-200 text-xs font-bold shadow-xs active:scale-[0.99] cursor-pointer transition-all shadow-xs flex items-center gap-1.5"
                               >
                                 <span>Buka Live Camera</span>
                               </button>
@@ -6554,7 +6631,7 @@ export default function AdminDashboardPage() {
                       <button
                         type="submit"
                         disabled={!capturedPhoto || !clockInForm.capsterId}
-                        className="w-full py-3 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none uppercase tracking-wider transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shadow-[4px_4px_0px_#0a0a0a] flex items-center justify-center gap-2 mt-4"
+                        className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl border border-blue-600 text-xs font-bold shadow-xs active:scale-[0.99] uppercase tracking-wider transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shadow-sm flex items-center justify-center gap-2 mt-4"
                       >
                         <span>Kirim Presensi Masuk Pagi</span>
                       </button>
@@ -6565,7 +6642,7 @@ export default function AdminDashboardPage() {
 
               {/* Master Data Capster Terdaftar di Super Admin */}
               {user.role === "super_admin" && (
-                <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                <div className="bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden">
                   <div className="p-4 border-b border-neutral-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
                     <div>
                       <h3 className="font-serif text-sm font-bold text-neutral-900">
@@ -6582,7 +6659,7 @@ export default function AdminDashboardPage() {
 
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
-                      <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                      <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase font-semibold text-slate-600 tracking-wider">
                         <tr>
                           <th className="p-3">ID Capster</th>
                           <th className="p-3">Nama Lengkap</th>
@@ -6591,7 +6668,7 @@ export default function AdminDashboardPage() {
                           <th className="p-3">Status Otorisasi</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y-2 divide-neutral-200 text-neutral-700">
+                      <tbody className="divide-y divide-slate-100 text-neutral-700">
                         {registeredCapsters
                           .filter((c) => (effectiveBranch === "all" ? true : c.branchId === effectiveBranch))
                           .map((c) => (
@@ -6602,7 +6679,7 @@ export default function AdminDashboardPage() {
                                 <span
                                   className={`px-2 py-0.5 rounded-xl text-[10px] font-bold ${
                                     c.branchId === "cabang1"
-                                      ? "bg-amber-100 text-amber-900 border border-amber-200"
+                                      ? "bg-zinc-100 text-zinc-800 border border-zinc-200"
                                       : "bg-indigo-100 text-indigo-900 border border-indigo-200"
                                   }`}
                                 >
@@ -6624,7 +6701,7 @@ export default function AdminDashboardPage() {
               )}
 
               {/* Attendance Table */}
-              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+              <div className="bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden">
                 <div className="p-5 border-b border-neutral-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
                   <div>
                     <h3 className="font-serif text-base font-bold text-neutral-900">
@@ -6649,9 +6726,9 @@ export default function AdminDashboardPage() {
                         key={opt.id}
                         type="button"
                         onClick={() => setAttDateFilterMode(opt.id)}
-                        className={`px-2.5 py-1 rounded-xl border-2 border-neutral-950 text-[11px] font-bold transition-all cursor-pointer ${
+                        className={`px-2.5 py-1 rounded-xl border border-zinc-200 text-[11px] font-bold transition-all cursor-pointer ${
                           attDateFilterMode === opt.id
-                            ? "bg-neutral-950 text-white"
+                            ? "bg-blue-600 text-white"
                             : "bg-neutral-100 text-neutral-700 hover:bg-neutral-200"
                         }`}
                       >
@@ -6678,7 +6755,7 @@ export default function AdminDashboardPage() {
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase font-semibold text-slate-600 tracking-wider">
                       <tr>
                         <th className="p-3.5">Foto Live</th>
                         <th className="p-3.5">ID Capster</th>
@@ -6691,7 +6768,7 @@ export default function AdminDashboardPage() {
                         <th className="p-3.5">Status Kehadiran</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y-2 divide-neutral-200 text-neutral-700">
+                    <tbody className="divide-y divide-slate-100 text-neutral-700">
                       {filteredAttendance.length === 0 ? (
                         <tr>
                           <td colSpan={9} className="p-8 text-center text-xs text-neutral-400">
@@ -6706,7 +6783,7 @@ export default function AdminDashboardPage() {
                               <button
                                 type="button"
                                 onClick={() => setPreviewPhotoModal(att.photoUrl || null)}
-                                className="w-10 h-10 rounded-xl overflow-hidden border-2 border-neutral-950 relative shadow-[2px_2px_0px_#0a0a0a] hover:opacity-80 transition-opacity cursor-pointer block"
+                                className="w-10 h-10 rounded-xl overflow-hidden border border-zinc-200 relative shadow-xs hover:opacity-80 transition-opacity cursor-pointer block"
                               >
                                 <img
                                   src={att.photoUrl}
@@ -6719,7 +6796,7 @@ export default function AdminDashboardPage() {
                                 type="button"
                                 onClick={() => handlePreviewAttendancePhoto(att)}
                                 disabled={loadingPhotoId === att.id}
-                                className="px-2.5 py-1.5 rounded-xl border-2 border-neutral-950 bg-neutral-100 hover:bg-neutral-200 text-[10px] font-bold text-neutral-900 shadow-[2px_2px_0px_#0a0a0a] cursor-pointer whitespace-nowrap disabled:opacity-50"
+                                className="px-2.5 py-1.5 rounded-xl border border-zinc-200 bg-neutral-100 hover:bg-neutral-200 text-[10px] font-bold text-neutral-900 shadow-xs cursor-pointer whitespace-nowrap disabled:opacity-50"
                               >
                                 {loadingPhotoId === att.id ? "Memuat..." : "Lihat Foto"}
                               </button>
@@ -6749,7 +6826,7 @@ export default function AdminDashboardPage() {
                               <button
                                 type="button"
                                 onClick={() => handleClockOut(att.id)}
-                                className="px-2.5 py-1 bg-neutral-950 hover:bg-neutral-800 text-white text-[10px] font-bold rounded-xl cursor-pointer transition-colors"
+                                className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold rounded-xl cursor-pointer transition-colors"
                               >
                                 Absen Pulang
                               </button>
@@ -6762,7 +6839,7 @@ export default function AdminDashboardPage() {
                             <span
                               className={`px-2.5 py-0.5 rounded-xl text-[10px] font-bold inline-flex items-center gap-1 ${
                                 att.status === "Tepat Waktu"
-                                  ? "bg-emerald-100 text-emerald-800"
+                                  ? "bg-zinc-100 text-zinc-800 border border-zinc-200"
                                   : att.status === "Terlambat"
                                   ? "bg-rose-100 text-rose-800"
                                   : "bg-neutral-100 text-neutral-700"
@@ -6792,7 +6869,7 @@ export default function AdminDashboardPage() {
           {activeTab === "commissions" && (
             <div className="space-y-6">
               {/* Header */}
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                 <div>
                   <div className="flex items-center gap-2">
                     <h3 className="font-serif text-lg font-bold text-neutral-900">
@@ -6801,8 +6878,8 @@ export default function AdminDashboardPage() {
                     <span
                       className={`text-[10px] font-bold px-2.5 py-0.5 rounded-xl uppercase tracking-wider ${
                         user.role === "super_admin"
-                          ? "bg-amber-100 text-amber-800 border border-amber-200"
-                          : "bg-blue-100 text-blue-800 border border-blue-200"
+                          ? "bg-zinc-100 text-zinc-800 border border-zinc-200"
+                          : "bg-zinc-100 text-zinc-700 border border-zinc-200"
                       }`}
                     >
                       {user.role === "super_admin" ? "Semua Cabang (Super Admin)" : user.branchName}
@@ -6819,7 +6896,7 @@ export default function AdminDashboardPage() {
                   <button
                     type="button"
                     onClick={() => setActiveTab("payroll")}
-                    className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer flex items-center gap-2"
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl border border-blue-600 text-xs font-bold shadow-xs active:scale-[0.99] transition-all shadow-xs cursor-pointer flex items-center gap-2"
                   >
                     <span>{user.role === "capster" ? "Buka Slip Gaji" : "Lihat Rekap Payroll"}</span>
                   </button>
@@ -6828,150 +6905,84 @@ export default function AdminDashboardPage() {
 
               {/* Commission Formula Rules Banner */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="bg-neutral-900 text-white p-4 rounded-xl border border-neutral-800 shadow-[3px_3px_0px_#0a0a0a] flex items-center justify-between">
+                <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between">
                   <div>
-                    <span className="text-[10px] uppercase font-bold tracking-wider text-neutral-400 block">
-                      SKEMA KOMISI LAYANAN / JASA
+                    <span className="text-[10px] uppercase font-bold tracking-wider text-blue-600 block">
+                      KOMISI JASA, TREATMENT &amp; LEMBUR
                     </span>
-                    <h4 className="text-xl font-bold font-serif text-amber-400 mt-1">40% Bersih</h4>
-                    <p className="text-[11px] text-neutral-300 mt-1">
-                      Dihitung otomatis dari setiap transaksi haircut, styling, coloring &amp; hair treatment.
+                    <h4 className="text-lg font-bold text-slate-900 mt-1">Komisi Jasa &amp; Treatment</h4>
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Dihitung otomatis dari aturan komisi jasa/treatment tiap capster + komisi lembur di luar jam operasional.
                     </p>
-                  </div>
-                  <div className="w-12 h-12 rounded-xl bg-neutral-800 flex items-center justify-center font-serif font-bold text-lg text-neutral-200">
-                    40%
                   </div>
                 </div>
 
-                <div className="bg-neutral-900 text-white p-4 rounded-xl border border-neutral-800 shadow-[3px_3px_0px_#0a0a0a] flex items-center justify-between">
+                <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between">
                   <div>
-                    <span className="text-[10px] uppercase font-bold tracking-wider text-neutral-400 block">
-                      SKEMA INSENTIF PENJUALAN PRODUK
+                    <span className="text-[10px] uppercase font-bold tracking-wider text-blue-600 block">
+                      INSENTIF PENJUALAN PRODUK
                     </span>
-                    <h4 className="text-xl font-bold font-serif text-emerald-400 mt-1">10% Retail</h4>
-                    <p className="text-[11px] text-neutral-300 mt-1">
-                      Bonus langsung dari penjualan Pomade, Matte Clay, Hair Powder, &amp; Tonic ke customer.
+                    <h4 className="text-lg font-bold text-slate-900 mt-1">Sesuai Profil Capster</h4>
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Bonus penjualan Pomade, Matte Clay, Hair Powder, &amp; produk retail (persen atau nominal tetap).
                     </p>
-                  </div>
-                  <div className="w-12 h-12 rounded-xl bg-neutral-800 flex items-center justify-center font-serif font-bold text-lg text-neutral-200">
-                    10%
                   </div>
                 </div>
               </div>
 
               {/* Commission Summary Table / Cards per Capster */}
-              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
-                <div className="p-4 border-b border-neutral-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+              <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+                <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
                   <div>
-                    <h4 className="font-serif text-sm font-bold text-neutral-900">
+                    <h4 className="text-sm font-bold text-slate-900">
                       {user.role === "capster" ? `Rincian Perolehan Komisi: ${user.name}` : "Tabel Rekapitulasi Komisi Capster"}
                     </h4>
-                    <span className="text-[11px] text-neutral-500">
-                      Periode Berjalan (Bulan Ini) • Sinkronisasi Transaksi POS
+                    <span className="text-[11px] text-slate-500">
+                      Periode: {payrollPeriodLabel} • Sinkronisasi Real-Time dengan Slip Gaji &amp; POS
                     </span>
                   </div>
                 </div>
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase font-semibold text-slate-600 tracking-wider">
                       <tr>
                         <th className="p-3.5">ID &amp; Capster</th>
                         <th className="p-3.5">Cabang</th>
-                        <th className="p-3.5 text-center">Jml Layanan</th>
-                        <th className="p-3.5 text-right">Omset Layanan</th>
-                        <th className="p-3.5 text-right">Komisi Layanan (40%)</th>
-                        <th className="p-3.5 text-center">Jml Produk</th>
-                        <th className="p-3.5 text-right">Insentif Produk (10%)</th>
-                        <th className="p-3.5 text-right font-bold text-neutral-900">Total Komisi</th>
+                        <th className="p-3.5 text-right">Komisi Jasa &amp; Treatment</th>
+                        <th className="p-3.5 text-right">Komisi Lembur Jasa</th>
+                        <th className="p-3.5 text-right">Insentif Produk</th>
+                        <th className="p-3.5 text-right font-bold text-slate-900">Total Komisi</th>
                         <th className="p-3.5 text-center">Aksi</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y-2 divide-neutral-200">
-                      {registeredCapsters
-                        .filter((c) => {
-                          if (user.role === "capster") {
-                            return c.id === (user.capsterId || "MKS-01") || c.name.toLowerCase().includes(user.name.split(" ")[0].toLowerCase());
-                          }
-                          if (effectiveBranch === "all") return true;
-                          return c.branchId === effectiveBranch;
-                        })
-                        .map((c) => {
-                          // Calculate commissions from real transactions
-                          const capsterTrx = transactions.filter(
-                            (t) => t.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && t.status === "Lunas"
-                          );
-                          
-                          let serviceCount = 0;
-                          let serviceOmset = 0;
-                          let productCount = 0;
-                          let productOmset = 0;
-
-                          capsterTrx.forEach((t) => {
-                            t.items.forEach((item) => {
-                              const isProduct =
-                                item.name.toLowerCase().includes("clay") ||
-                                item.name.toLowerCase().includes("powder") ||
-                                item.name.toLowerCase().includes("tonic") ||
-                                item.name.toLowerCase().includes("pomade");
-                              if (isProduct) {
-                                productCount += item.quantity;
-                                productOmset += item.price * item.quantity;
-                              } else {
-                                serviceCount += item.quantity;
-                                serviceOmset += item.price * item.quantity;
-                              }
-                            });
-                          });
-
-                          // Add standard sample baseline if no transactions yet today
-                          if (serviceCount === 0 && productCount === 0) {
-                            serviceCount = 8;
-                            serviceOmset = 560000;
-                            productCount = 2;
-                            productOmset = 150000;
-                          }
-
-                          const serviceCommission = Math.round(serviceOmset * 0.4);
-                          const productCommission = Math.round(productOmset * 0.1);
-                          const totalCommission = serviceCommission + productCommission;
-
+                    <tbody className="divide-y divide-slate-100">
+                      {payrollComputedRows.map((row) => {
+                          const c = row.capster;
                           return (
-                            <tr key={c.id} className="hover:bg-neutral-50/70 transition-colors">
+                            <tr key={c.id} className="hover:bg-slate-50/70 transition-colors">
                               <td className="p-3.5">
                                 <div className="flex flex-col">
-                                  <span className="font-bold text-neutral-900">{c.name}</span>
-                                  <span className="font-mono text-[10px] text-neutral-500">{c.id} • {c.role}</span>
+                                  <span className="font-bold text-slate-900">{c.name}</span>
+                                  <span className="font-mono text-[10px] text-slate-500">{c.id} • {c.role}</span>
                                 </div>
                               </td>
                               <td className="p-3.5 whitespace-nowrap">
-                                <span
-                                  className={`px-2 py-0.5 rounded-xl text-[10px] font-bold ${
-                                    c.branchId === "cabang1"
-                                      ? "bg-amber-100 text-amber-900 border border-amber-200"
-                                      : "bg-indigo-100 text-indigo-900 border border-indigo-200"
-                                  }`}
-                                >
+                                <span className="px-2 py-0.5 rounded-xl text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
                                   {c.branchId === "cabang1" ? "Studio 1 (Syeh Quro)" : "Studio 2 (Telukjambe)"}
                                 </span>
                               </td>
-                              <td className="p-3.5 text-center font-semibold text-neutral-800">
-                                {serviceCount}x
+                              <td className="p-3.5 text-right font-semibold text-emerald-700">
+                                Rp {row.treatmentComm.toLocaleString("id-ID")}
                               </td>
-                              <td className="p-3.5 text-right font-medium text-neutral-600">
-                                Rp {serviceOmset.toLocaleString("id-ID")}
+                              <td className="p-3.5 text-right font-semibold text-amber-700">
+                                Rp {row.serviceComm.toLocaleString("id-ID")}
                               </td>
-                              <td className="p-3.5 text-right font-bold text-amber-700">
-                                Rp {serviceCommission.toLocaleString("id-ID")}
+                              <td className="p-3.5 text-right font-semibold text-blue-700">
+                                Rp {row.prodComm.toLocaleString("id-ID")}
                               </td>
-                              <td className="p-3.5 text-center font-semibold text-neutral-800">
-                                {productCount} pcs
-                              </td>
-                              <td className="p-3.5 text-right font-bold text-emerald-700">
-                                Rp {productCommission.toLocaleString("id-ID")}
-                              </td>
-                              <td className="p-3.5 text-right font-bold text-sm font-serif text-neutral-950">
-                                Rp {totalCommission.toLocaleString("id-ID")}
+                              <td className="p-3.5 text-right font-bold text-sm text-slate-950">
+                                Rp {row.totalComm.toLocaleString("id-ID")}
                               </td>
                               <td className="p-3.5 text-center whitespace-nowrap">
                                 <button
@@ -6982,22 +6993,28 @@ export default function AdminDashboardPage() {
                                       capsterName: c.name,
                                       branchName: c.branchName,
                                       position: c.role,
-                                      attendanceDays: 24,
-                                      basePayPerDay: 50000,
-                                      basePayTotal: 1200000,
-                                      serviceCount,
-                                      serviceOmset,
-                                      serviceCommission,
-                                      productCount,
-                                      productOmset,
-                                      productCommission,
-                                      totalCommission,
-                                      kasbonDeduction: kasbonList
-                                        .filter(k => k.capsterName.toLowerCase().includes(c.name.split(" ")[0].toLowerCase()) && k.status === "Disetujui")
-                                        .reduce((sum, k) => sum + k.nominal, 0),
+                                      attendanceDays: row.daysPresent,
+                                      basePayPerDay: row.baseDaily,
+                                      basePayTotal: row.totalBasePay,
+                                      basePayNet: row.basePayNet,
+                                      excessLeaveDays: row.excessLeaveDays,
+                                      absenceDeduction: row.absenceDeduction,
+                                      monthlyLeaveLimit: row.effectiveLeaveLimit,
+                                      lateDaysCount: row.lateDaysCount,
+                                      lateTotalBlocks: row.lateTotalBlocks,
+                                      lateDeduction: row.lateDeduction,
+                                      serviceCount: 0,
+                                      serviceOmset: 0,
+                                      serviceCommission: row.serviceComm,
+                                      treatmentCommission: row.treatmentComm,
+                                      productCount: 0,
+                                      productOmset: 0,
+                                      productCommission: row.prodComm,
+                                      totalCommission: row.totalComm,
+                                      kasbonDeduction: row.approvedKasbon,
                                     });
                                   }}
-                                  className="px-2.5 py-1 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-[10px] font-bold cursor-pointer shadow-[2px_2px_0px_#0a0a0a]"
+                                  className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-[10px] font-semibold cursor-pointer shadow-xs"
                                 >
                                   Slip Gaji
                                 </button>
@@ -7018,7 +7035,7 @@ export default function AdminDashboardPage() {
           {activeTab === "payroll" && (
             <div className="space-y-6">
               {/* Header */}
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                 <div>
                   <div className="flex items-center gap-2">
                     <h3 className="font-serif text-lg font-bold text-neutral-900">
@@ -7027,8 +7044,8 @@ export default function AdminDashboardPage() {
                     <span
                       className={`text-[10px] font-bold px-2.5 py-0.5 rounded-xl uppercase tracking-wider ${
                         user.role === "super_admin"
-                          ? "bg-amber-100 text-amber-800 border border-amber-200"
-                          : "bg-blue-100 text-blue-800 border border-blue-200"
+                          ? "bg-zinc-100 text-zinc-800 border border-zinc-200"
+                          : "bg-zinc-100 text-zinc-700 border border-zinc-200"
                       }`}
                     >
                       {user.role === "super_admin" ? "Semua Cabang (Super Admin)" : user.branchName}
@@ -7039,33 +7056,152 @@ export default function AdminDashboardPage() {
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    value={payrollSelectedMonth}
-                    onChange={(e) => setPayrollSelectedMonth(Number(e.target.value))}
-                    className="px-3 py-2 bg-neutral-50 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-950 cursor-pointer"
-                  >
-                    {MONTH_NAMES_ID.map((name, idx) => (
-                      <option key={name} value={idx + 1}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={payrollSelectedYear}
-                    onChange={(e) => setPayrollSelectedYear(Number(e.target.value))}
-                    className="px-3 py-2 bg-neutral-50 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-950 cursor-pointer"
-                  >
-                    {financeAvailableYears.map((yr) => (
-                      <option key={yr} value={yr}>
-                        {yr}
-                      </option>
-                    ))}
-                  </select>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {/* Calendar-Style Month & Year Picker */}
+                  <div className="relative">
+                    <div className="inline-flex items-center bg-white border border-slate-200 rounded-xl shadow-xs p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (payrollSelectedMonth === 1) {
+                            setPayrollSelectedMonth(12);
+                            setPayrollSelectedYear((y) => y - 1);
+                          } else {
+                            setPayrollSelectedMonth((m) => m - 1);
+                          }
+                        }}
+                        title="Bulan Sebelumnya"
+                        className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 cursor-pointer transition-colors"
+                      >
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
+                        </svg>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setIsPayrollPickerOpen((prev) => !prev)}
+                        className="px-3 py-1.5 flex items-center gap-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 rounded-lg cursor-pointer transition-colors"
+                      >
+                        <svg className="w-4 h-4 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                        </svg>
+                        <span>{payrollPeriodLabel}</span>
+                        <svg className={`w-3.5 h-3.5 text-slate-400 transition-transform ${isPayrollPickerOpen ? "rotate-180" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                        </svg>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (payrollSelectedMonth === 12) {
+                            setPayrollSelectedMonth(1);
+                            setPayrollSelectedYear((y) => y + 1);
+                          } else {
+                            setPayrollSelectedMonth((m) => m + 1);
+                          }
+                        }}
+                        title="Bulan Berikutnya"
+                        className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 cursor-pointer transition-colors"
+                      >
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                        </svg>
+                      </button>
+                    </div>
+
+                    {isPayrollPickerOpen && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-40"
+                          onClick={() => setIsPayrollPickerOpen(false)}
+                        />
+                        <div className="absolute right-0 mt-2 w-72 bg-white rounded-2xl border border-slate-200 shadow-xl z-50 p-4 space-y-3">
+                          <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                            <button
+                              type="button"
+                              onClick={() => setPayrollSelectedYear((y) => y - 1)}
+                              className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+                            >
+                              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
+                              </svg>
+                            </button>
+                            <span className="text-sm font-bold text-slate-900 font-mono">
+                              {payrollSelectedYear}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setPayrollSelectedYear((y) => y + 1)}
+                              className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+                            >
+                              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                              </svg>
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {MONTH_NAMES_ID.map((mName, idx) => {
+                              const mNum = idx + 1;
+                              const isSelected = payrollSelectedMonth === mNum;
+                              const nowWib = new Date(Date.now() + 7 * 3600 * 1000);
+                              const isCurrentMonth =
+                                nowWib.getUTCFullYear() === payrollSelectedYear &&
+                                nowWib.getUTCMonth() + 1 === mNum;
+                              return (
+                                <button
+                                  key={mName}
+                                  type="button"
+                                  onClick={() => {
+                                    setPayrollSelectedMonth(mNum);
+                                    setIsPayrollPickerOpen(false);
+                                  }}
+                                  className={`py-2 px-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                                    isSelected
+                                      ? "bg-blue-600 text-white shadow-xs"
+                                      : isCurrentMonth
+                                      ? "bg-blue-50 text-blue-700 ring-1 ring-blue-200 hover:bg-blue-100"
+                                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                                  }`}
+                                >
+                                  {mName.slice(0, 3)}
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nowWib = new Date(Date.now() + 7 * 3600 * 1000);
+                                setPayrollSelectedYear(nowWib.getUTCFullYear());
+                                setPayrollSelectedMonth(nowWib.getUTCMonth() + 1);
+                                setIsPayrollPickerOpen(false);
+                              }}
+                              className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
+                            >
+                              Bulan Ini
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setIsPayrollPickerOpen(false)}
+                              className="text-[11px] font-medium text-slate-400 hover:text-slate-700 cursor-pointer"
+                            >
+                              Tutup
+                            </button>
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
                   <button
                     type="button"
                     onClick={() => setIsPayrollRecapOpen(true)}
-                    className="px-3.5 py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 border-2 border-neutral-950 rounded-xl text-xs font-bold transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer"
+                    className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold transition-colors shadow-xs cursor-pointer"
                   >
                     Cetak Rekap Bulanan
                   </button>
@@ -7077,7 +7213,7 @@ export default function AdminDashboardPage() {
                 {payrollComputedRows.map((row) => {
                   const c = row.capster;
                   return (
-                      <div key={c.id} className="bg-white rounded-xl border-2 border-neutral-950 p-5 shadow-[3px_3px_0px_#0a0a0a] flex flex-col justify-between">
+                      <div key={c.id} className="bg-white rounded-xl border border-zinc-200 p-5 shadow-xs flex flex-col justify-between">
                         <div>
                           <div className="flex items-start justify-between">
                             <div>
@@ -7090,7 +7226,7 @@ export default function AdminDashboardPage() {
                                 {payrollPeriodLabel}
                               </span>
                               {row.paidRecord && (
-                                <span className="px-2 py-0.5 rounded-xl text-[10px] font-bold bg-emerald-100 text-emerald-800 block">
+                                <span className="px-2 py-0.5 rounded-xl text-[10px] font-bold bg-zinc-100 text-zinc-800 border border-zinc-200 block">
                                   Sudah Dibayar
                                 </span>
                               )}
@@ -7107,7 +7243,7 @@ export default function AdminDashboardPage() {
                               <span className="font-medium text-amber-700">Rp {row.serviceComm.toLocaleString("id-ID")}</span>
                             </div>
                             <div className="flex justify-between text-neutral-600">
-                              <span>Komisi Treatment (Per Kepala &amp; %):</span>
+                              <span>Komisi Jasa &amp; Treatment:</span>
                               <span className="font-medium text-emerald-700">Rp {row.treatmentComm.toLocaleString("id-ID")}</span>
                             </div>
                             <div className="flex justify-between text-neutral-600">
@@ -7153,12 +7289,12 @@ export default function AdminDashboardPage() {
                               </span>
                             </div>
                             <div className="flex items-center gap-1.5">
-                              {user.role !== "capster" && !row.paidRecord && (
+                              {user.role === "super_admin" && !row.paidRecord && (
                                 <button
                                   type="button"
                                   disabled={isPayingCapsterId === c.id}
                                   onClick={() => handleMarkPayrollPaid(row)}
-                                  className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl border-2 border-neutral-950 text-[11px] font-bold shadow-[2px_2px_0px_#0a0a0a] cursor-pointer disabled:opacity-50"
+                                  className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl border border-zinc-200 text-[11px] font-bold shadow-xs cursor-pointer disabled:opacity-50"
                                 >
                                   {isPayingCapsterId === c.id ? "..." : "Sudah Bayar"}
                                 </button>
@@ -7195,7 +7331,7 @@ export default function AdminDashboardPage() {
                                     carriedOverLeave: row.carriedOverLeave,
                                   });
                                 }}
-                                className="px-3 py-1.5 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-xs font-bold transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer"
+                                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
                               >
                                 Lihat Slip
                               </button>
@@ -7215,13 +7351,13 @@ export default function AdminDashboardPage() {
           {activeTab === "promos" && user.role === "super_admin" && (
             <div className="space-y-6">
               {/* Header */}
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                 <div>
                   <div className="flex items-center gap-2">
                     <h3 className="font-serif text-lg font-bold text-neutral-900">
                       Sistem Kode Promo &amp; Voucher Diskon
                     </h3>
-                    <span className="bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold px-2.5 py-0.5 rounded-xl uppercase tracking-wider">
+                    <span className="bg-zinc-100 text-zinc-800 border border-zinc-200 text-[10px] font-bold px-2.5 py-0.5 rounded-xl uppercase tracking-wider">
                       Super Admin Saja
                     </span>
                   </div>
@@ -7234,7 +7370,7 @@ export default function AdminDashboardPage() {
                   <button
                     type="button"
                     onClick={() => setIsAddPromoModalOpen(true)}
-                    className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer flex items-center gap-2"
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl border border-blue-600 text-xs font-bold shadow-xs active:scale-[0.99] transition-all shadow-xs cursor-pointer flex items-center gap-2"
                   >
                     <span>+ Buat Kode Promo Baru</span>
                   </button>
@@ -7243,7 +7379,7 @@ export default function AdminDashboardPage() {
 
               {/* Promo Quick Stats */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TOTAL KODE PROMO AKTIF
                   </span>
@@ -7255,7 +7391,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TOTAL KLAIM VOUCHER DIGUNAKAN
                   </span>
@@ -7267,7 +7403,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     CAKUPAN PROMO CABANG
                   </span>
@@ -7281,7 +7417,7 @@ export default function AdminDashboardPage() {
               </div>
 
               {/* Promo Code Table */}
-              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+              <div className="bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden">
                 <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
                   <div>
                     <h4 className="font-serif text-sm font-bold text-neutral-900">
@@ -7295,7 +7431,7 @@ export default function AdminDashboardPage() {
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase font-semibold text-slate-600 tracking-wider">
                       <tr>
                         <th className="p-3.5">Kode Voucher</th>
                         <th className="p-3.5">Nama Promosi</th>
@@ -7308,7 +7444,7 @@ export default function AdminDashboardPage() {
                         <th className="p-3.5 text-center">Aksi</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y-2 divide-neutral-200">
+                    <tbody className="divide-y divide-slate-100">
                       {promoList.map((p) => (
                         <tr key={p.id} className="hover:bg-neutral-50/70 transition-colors">
                           <td className="p-3.5">
@@ -7335,7 +7471,7 @@ export default function AdminDashboardPage() {
                                 p.branchId === "all"
                                   ? "bg-purple-100 text-purple-900 border border-purple-200"
                                   : p.branchId === "cabang1"
-                                  ? "bg-amber-100 text-amber-900 border border-amber-200"
+                                  ? "bg-zinc-100 text-zinc-800 border border-zinc-200"
                                   : "bg-indigo-100 text-indigo-900 border border-indigo-200"
                               }`}
                             >
@@ -7356,7 +7492,7 @@ export default function AdminDashboardPage() {
                             <span
                               className={`px-2 py-0.5 rounded-xl text-[10px] font-bold ${
                                 p.isActive
-                                  ? "bg-emerald-100 text-emerald-800"
+                                  ? "bg-zinc-100 text-zinc-800 border border-zinc-200"
                                   : "bg-neutral-100 text-neutral-600"
                               }`}
                             >
@@ -7371,7 +7507,7 @@ export default function AdminDashboardPage() {
                                 className={`px-2 py-1 rounded-xl text-[10px] font-bold cursor-pointer ${
                                   p.isActive
                                     ? "bg-neutral-100 hover:bg-neutral-200 text-neutral-700"
-                                    : "bg-emerald-600 hover:bg-emerald-700 text-white"
+                                    : "bg-blue-600 hover:bg-blue-700 text-white"
                                 }`}
                               >
                                 {p.isActive ? "Matikan" : "Aktifkan"}
@@ -7400,109 +7536,166 @@ export default function AdminDashboardPage() {
               TAB: PENILAIAN & ULASAN CAPSTER (RATING & FEEDBACK PELANGGAN)
           ========================================================================= */}
           {activeTab === "general" && user.role === "super_admin" && (
-            <div className="space-y-6 max-w-3xl">
-              <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
-                <h3 className="font-serif text-lg font-bold text-neutral-900">
-                  Pengaturan General — Jadwal, Loyalty &amp; Kasbon
-                </h3>
-                <p className="text-xs text-neutral-500 mt-1">
-                  Atur jam absen awal/akhir, target loyalty card, dan batas maksimal kasbon capster.
-                </p>
+            <form onSubmit={handleSaveStudioSettings} className="space-y-5 max-w-6xl">
+              {/* Header */}
+              <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-lg font-bold text-slate-900">
+                    Pengaturan General
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Atur jam operasional, hari libur, aturan SDM/kasbon, loyalty, dan kontak WhatsApp cabang.
+                  </p>
+                </div>
+                <span className="px-3 py-1 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-semibold self-start sm:self-auto">
+                  Konfigurasi Pusat
+                </span>
+              </div>
 
-                <form onSubmit={handleSaveStudioSettings} className="mt-6 space-y-5">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="p-4 bg-neutral-50 border-2 border-neutral-950 rounded-xl">
-                      <label className="block text-[11px] uppercase tracking-wider font-bold text-neutral-800 mb-1.5">
-                        Jadwal Absen Awal (Jam Buka)
-                      </label>
-                      <input
-                        type="time"
-                        value={studioSettings.attendanceStartTime}
-                        onChange={(e) =>
-                          setStudioSettings((prev) => ({ ...prev, attendanceStartTime: e.target.value }))
-                        }
-                        required
-                        className="w-full px-3.5 py-2.5 bg-white border-2 border-neutral-950 rounded-xl text-sm font-mono font-bold text-neutral-950 focus:outline-none"
-                      />
-                      <p className="text-[11px] text-neutral-500 mt-2">
-                        Absen masuk lewat dari jam ini otomatis tercatat <strong className="text-rose-600">Terlambat</strong>. Transaksi sebelum jam ini dihitung <strong className="text-amber-700">Lembur</strong>.
-                      </p>
-                    </div>
-
-                    <div className="p-4 bg-neutral-50 border-2 border-neutral-950 rounded-xl">
-                      <label className="block text-[11px] uppercase tracking-wider font-bold text-neutral-800 mb-1.5">
-                        Jadwal Absen Akhir (Jam Tutup)
-                      </label>
-                      <input
-                        type="time"
-                        value={studioSettings.attendanceEndTime}
-                        onChange={(e) =>
-                          setStudioSettings((prev) => ({ ...prev, attendanceEndTime: e.target.value }))
-                        }
-                        required
-                        className="w-full px-3.5 py-2.5 bg-white border-2 border-neutral-950 rounded-xl text-sm font-mono font-bold text-neutral-950 focus:outline-none"
-                      />
-                      <p className="text-[11px] text-neutral-500 mt-2">
-                        Transaksi POS pada atau setelah jam ini otomatis masuk ke <strong className="text-amber-700">Komisi Lembur Jasa</strong> di Slip Gaji capster.
-                      </p>
-                    </div>
-                  </div>
-
-                    <div className="p-4 bg-neutral-50 border-2 border-neutral-950 rounded-xl">
-                      <label className="block text-[11px] uppercase tracking-wider font-bold text-neutral-800 mb-1.5">
-                        Target Loyalty Card (Gratis 1x Cukur Setelah X Kali)
-                      </label>
-                      <div className="flex items-center gap-3">
-                        <input
-                          type="number"
-                          min={1}
-                          max={50}
-                          value={studioSettings.loyaltyTargetCuts}
-                          onChange={(e) =>
-                            setStudioSettings((prev) => ({
-                              ...prev,
-                              loyaltyTargetCuts: Math.max(1, Number(e.target.value) || 1),
-                            }))
-                          }
-                          required
-                          className="w-32 px-3.5 py-2.5 bg-white border-2 border-neutral-950 rounded-xl text-sm font-mono font-bold text-neutral-950 focus:outline-none"
-                        />
-                        <span className="text-xs font-bold text-neutral-700">
-                          kali cukur = Gratis 1x cukur (lalu reset ke 0)
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-neutral-500 mt-2">
-                        Saat customer mencapai <strong className="text-neutral-900">{studioSettings.loyaltyTargetCuts}x cap</strong>, kasir POS otomatis mendapat notifikasi penawaran gratis cukur.
-                      </p>
-                    </div>
-
-                    <div className="p-4 bg-neutral-50 border-2 border-neutral-950 rounded-xl">
-                      <label className="block text-[11px] uppercase tracking-wider font-bold text-neutral-800 mb-1.5">
-                        Maksimal Kasbon per Capster (Rp)
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={formatRibuan(studioSettings.maxKasbonAmount)}
-                        onChange={(e) =>
-                          setStudioSettings((prev) => ({
-                            ...prev,
-                            maxKasbonAmount: parseRibuan(e.target.value),
-                          }))
-                        }
-                        placeholder="500.000"
-                        required
-                        className="w-full sm:w-64 px-3.5 py-2.5 bg-white border-2 border-neutral-950 rounded-xl text-sm font-mono font-bold text-neutral-950 focus:outline-none"
-                      />
-                      <p className="text-[11px] text-neutral-500 mt-2">
-                        Jika total kasbon aktif (Menunggu / Disetujui) capster mencapai <strong className="text-neutral-900">Rp {studioSettings.maxKasbonAmount.toLocaleString("id-ID")}</strong>, akun capster tidak dapat mengajukan kasbon lagi.
+              {/* 2-Column Desaka Layout */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                {/* Left Column (8 cols): 3 Grouped White Cards */}
+                <div className="lg:col-span-8 space-y-5">
+                  {/* Card 1: Jam Operasional & Libur */}
+                  <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-sm space-y-5">
+                    <div className="border-b border-slate-100 pb-3">
+                      <h4 className="text-sm font-bold text-slate-900">
+                        Jam Operasional &amp; Hari Libur Studio
+                      </h4>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Menentukan batas keterlambatan absen, lembur POS, dan tanggal tutup barbershop.
                       </p>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div className="p-4 bg-neutral-50 border-2 border-neutral-950 rounded-xl">
-                        <label className="block text-[11px] uppercase tracking-wider font-bold text-neutral-800 mb-1.5">
-                          Jatah Libur / Izin per Bulan (Hari)
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Jadwal Absen Awal (Jam Buka) *
+                        </label>
+                        <input
+                          type="time"
+                          value={studioSettings.attendanceStartTime}
+                          onChange={(e) =>
+                            setStudioSettings((prev) => ({ ...prev, attendanceStartTime: e.target.value }))
+                          }
+                          required
+                          className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-mono font-semibold text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10"
+                        />
+                        <p className="text-[11px] text-slate-500 mt-1.5">
+                          Lewat jam ini tercatat <span className="font-semibold text-rose-600">Terlambat</span>; transaksi sebelum jam ini dihitung <span className="font-semibold text-amber-700">Lembur</span>.
+                        </p>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Jadwal Absen Akhir (Jam Tutup) *
+                        </label>
+                        <input
+                          type="time"
+                          value={studioSettings.attendanceEndTime}
+                          onChange={(e) =>
+                            setStudioSettings((prev) => ({ ...prev, attendanceEndTime: e.target.value }))
+                          }
+                          required
+                          className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-mono font-semibold text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10"
+                        />
+                        <p className="text-[11px] text-slate-500 mt-1.5">
+                          Transaksi POS pada/setelah jam ini masuk ke <span className="font-semibold text-amber-700">Komisi Lembur Jasa</span>.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="pt-3 border-t border-slate-100 space-y-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Jadwal Tutup / Libur Barbershop
+                        </label>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Pada tanggal libur, customer tidak bisa booking dan capster tidak terkena potongan libur.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="date"
+                          value={newClosedDateInput}
+                          onChange={(e) => setNewClosedDateInput(e.target.value)}
+                          className="px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-semibold text-slate-900 focus:outline-none focus:border-blue-600"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!newClosedDateInput) return;
+                            setStudioSettings((prev) => ({
+                              ...prev,
+                              closedDates: Array.from(new Set([...(prev.closedDates || []), newClosedDateInput])).sort(),
+                            }));
+                            setNewClosedDateInput("");
+                          }}
+                          className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold cursor-pointer transition-colors"
+                        >
+                          + Tambah Tanggal
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const todayYmd = getWibYmdOffset(0);
+                            setStudioSettings((prev) => ({
+                              ...prev,
+                              closedDates: Array.from(new Set([...(prev.closedDates || []), todayYmd])).sort(),
+                            }));
+                          }}
+                          className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold cursor-pointer transition-colors"
+                        >
+                          Tutup Hari Ini
+                        </button>
+                      </div>
+                      {(studioSettings.closedDates || []).length > 0 ? (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          {(studioSettings.closedDates || []).map((dStr) => (
+                            <span
+                              key={dStr}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-xs font-mono font-semibold"
+                            >
+                              {dStr}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setStudioSettings((prev) => ({
+                                    ...prev,
+                                    closedDates: (prev.closedDates || []).filter((x) => x !== dStr),
+                                  }))
+                                }
+                                title="Hapus tanggal libur"
+                                className="text-rose-600 hover:text-rose-900 font-bold cursor-pointer"
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-slate-400 italic">
+                          Belum ada tanggal tutup/libur yang dijadwalkan.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Card 2: Aturan SDM, Absensi & Kasbon */}
+                  <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-sm space-y-5">
+                    <div className="border-b border-slate-100 pb-3">
+                      <h4 className="text-sm font-bold text-slate-900">
+                        Aturan SDM, Potongan &amp; Kasbon
+                      </h4>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Pengaturan jatah libur bulanan, potongan keterlambatan, dan batas maksimal kasbon.
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Jatah Libur / Izin per Bulan (Hari) *
                         </label>
                         <input
                           type="number"
@@ -7516,9 +7709,9 @@ export default function AdminDashboardPage() {
                             }))
                           }
                           required
-                          className="w-full px-3.5 py-2.5 bg-white border-2 border-neutral-950 rounded-xl text-sm font-mono font-bold text-neutral-950 focus:outline-none"
+                          className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-mono font-semibold text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10"
                         />
-                        <label className="mt-3 flex items-center gap-2 text-xs font-semibold text-neutral-800 cursor-pointer">
+                        <label className="mt-2.5 flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
                           <input
                             type="checkbox"
                             checked={studioSettings.accumulateLeaveEnabled}
@@ -7528,144 +7721,114 @@ export default function AdminDashboardPage() {
                                 accumulateLeaveEnabled: e.target.checked,
                               }))
                             }
-                            className="w-4 h-4 accent-neutral-950 rounded cursor-pointer"
+                            className="w-4 h-4 accent-blue-600 rounded cursor-pointer"
                           />
                           <span>Akumulasikan sisa jatah libur ke bulan berikutnya</span>
                         </label>
-                        <p className="text-[11px] text-neutral-500 mt-1.5">
-                          Jika aktif, sisa jatah libur yang tidak terpakai otomatis menambah jatah libur bulan selanjutnya.
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Potongan Kelebihan Libur (Otomatis)
+                        </label>
+                        <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono font-semibold text-slate-900">
+                          Gaji Pokok ÷ 30 / hari
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-1.5">
+                          Setiap hari tidak absen di atas <span className="font-semibold text-slate-800">{studioSettings.monthlyLeaveLimit} hari/bulan</span> otomatis memotong gaji harian (<span className="font-semibold text-slate-800">Gaji Pokok ÷ 30</span>).
                         </p>
                       </div>
 
-                      <div className="p-4 bg-neutral-50 border-2 border-neutral-950 rounded-xl">
-                        <label className="block text-[11px] uppercase tracking-wider font-bold text-neutral-800 mb-1.5">
-                          Potongan Gaji Kelebihan Libur (Rp / Hari)
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Potongan Terlambat (% Gaji Harian / 3 Jam) *
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={studioSettings.latePenaltyPercent}
+                            onChange={(e) =>
+                              setStudioSettings((prev) => ({
+                                ...prev,
+                                latePenaltyPercent: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                              }))
+                            }
+                            required
+                            className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-mono font-semibold text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10"
+                          />
+                          <span className="text-xs font-semibold text-slate-500 whitespace-nowrap">% / blok</span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-1.5">
+                          Gaji harian = Gaji Pokok ÷ 30. Isi 0 untuk menonaktifkan.
+                        </p>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Maksimal Kasbon per Capster (Rp) *
                         </label>
                         <input
                           type="text"
                           inputMode="numeric"
-                          value={formatRibuan(studioSettings.absencePenaltyPerDay)}
+                          value={formatRibuan(studioSettings.maxKasbonAmount)}
                           onChange={(e) =>
                             setStudioSettings((prev) => ({
                               ...prev,
-                              absencePenaltyPerDay: parseRibuan(e.target.value),
+                              maxKasbonAmount: parseRibuan(e.target.value),
                             }))
                           }
-                          placeholder="50.000"
+                          placeholder="500.000"
                           required
-                          className="w-full px-3.5 py-2.5 bg-white border-2 border-neutral-950 rounded-xl text-sm font-mono font-bold text-neutral-950 focus:outline-none"
+                          className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-mono font-semibold text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10"
                         />
-                        <p className="text-[11px] text-neutral-500 mt-2">
-                          Setiap hari tidak absen di atas <strong className="text-neutral-900">{studioSettings.monthlyLeaveLimit} hari</strong> memotong gaji sebesar <strong className="text-rose-600">Rp {studioSettings.absencePenaltyPerDay.toLocaleString("id-ID")}</strong>/hari.
+                        <p className="text-[11px] text-slate-500 mt-1.5">
+                          Batas total kasbon aktif (Menunggu / Disetujui) per capster.
                         </p>
                       </div>
                     </div>
+                  </div>
 
-                    <div className="p-4 bg-neutral-50 border-2 border-neutral-950 rounded-xl">
-                      <label className="block text-[11px] uppercase tracking-wider font-bold text-neutral-800 mb-1.5">
-                        Potongan Keterlambatan Masuk (% dari Gaji Harian per 3 Jam)
-                      </label>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="number"
-                          min={0}
-                          max={100}
-                          value={studioSettings.latePenaltyPercent}
-                          onChange={(e) =>
-                            setStudioSettings((prev) => ({
-                              ...prev,
-                              latePenaltyPercent: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
-                            }))
-                          }
-                          required
-                          className="w-full sm:w-40 px-3.5 py-2.5 bg-white border-2 border-neutral-950 rounded-xl text-sm font-mono font-bold text-neutral-950 focus:outline-none"
-                        />
-                        <span className="text-sm font-bold text-neutral-800">% / blok</span>
-                      </div>
-                      <p className="text-[11px] text-neutral-500 mt-2">
-                        Gaji harian dihitung dari <strong className="text-neutral-900">Gaji Pokok ÷ 30</strong>. Setiap kelipatan <strong className="text-neutral-900">3 jam</strong> terlambat lewat {studioSettings.attendanceStartTime} WIB dipotong{" "}
-                        <strong className="text-neutral-900">{studioSettings.latePenaltyPercent}%</strong> gaji harian (0–3 jam = {studioSettings.latePenaltyPercent}%, &gt;3–6 jam = {studioSettings.latePenaltyPercent * 2}%, &gt;6–9 jam = {studioSettings.latePenaltyPercent * 3}%, dst). Isi 0 untuk menonaktifkan.
+                  {/* Card 3: Loyalty & WhatsApp Cabang */}
+                  <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-sm space-y-5">
+                    <div className="border-b border-slate-100 pb-3">
+                      <h4 className="text-sm font-bold text-slate-900">
+                        Loyalty Pelanggan &amp; Kontak WhatsApp Cabang
+                      </h4>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Atur jumlah cap kartu loyalty dan nomor WhatsApp tujuan konfirmasi booking tiap cabang.
                       </p>
                     </div>
 
-                    <div className="p-4 bg-neutral-50 border-2 border-neutral-950 rounded-xl space-y-3">
-                      <div>
-                        <label className="block text-[11px] uppercase tracking-wider font-bold text-neutral-800">
-                          Jadwal Tutup / Libur Barbershop
-                        </label>
-                        <p className="text-[11px] text-neutral-500 mt-0.5">
-                          Pada tanggal yang ditandai tutup/libur, customer tidak bisa melakukan booking dan capster tidak dikenakan hitungan tidak absen / potongan hari libur.
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Target Loyalty Card (Gratis 1x Cukur Setelah X Kali) *
+                      </label>
+                      <div className="flex flex-wrap items-center gap-3">
                         <input
-                          type="date"
-                          value={newClosedDateInput}
-                          onChange={(e) => setNewClosedDateInput(e.target.value)}
-                          className="px-3 py-2 bg-white border-2 border-neutral-950 rounded-xl text-xs font-mono font-bold text-neutral-950 focus:outline-none"
+                          type="number"
+                          min={1}
+                          max={50}
+                          value={studioSettings.loyaltyTargetCuts}
+                          onChange={(e) =>
+                            setStudioSettings((prev) => ({
+                              ...prev,
+                              loyaltyTargetCuts: Math.max(1, Number(e.target.value) || 1),
+                            }))
+                          }
+                          required
+                          className="w-28 px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-mono font-semibold text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10"
                         />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!newClosedDateInput) return;
-                            setStudioSettings((prev) => ({
-                              ...prev,
-                              closedDates: Array.from(new Set([...(prev.closedDates || []), newClosedDateInput])).sort(),
-                            }));
-                            setNewClosedDateInput("");
-                          }}
-                          className="px-3.5 py-2 bg-neutral-950 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold cursor-pointer"
-                        >
-                          + Tambah Tanggal Libur
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const todayYmd = getWibYmdOffset(0);
-                            setStudioSettings((prev) => ({
-                              ...prev,
-                              closedDates: Array.from(new Set([...(prev.closedDates || []), todayYmd])).sort(),
-                            }));
-                          }}
-                          className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold cursor-pointer"
-                        >
-                          Tutup Hari Ini
-                        </button>
+                        <span className="text-xs text-slate-600">
+                          kali cukur = Gratis 1x cukur (lalu reset ke 0)
+                        </span>
                       </div>
-                      {(studioSettings.closedDates || []).length > 0 ? (
-                        <div className="flex flex-wrap gap-2 pt-1">
-                          {(studioSettings.closedDates || []).map((dStr) => (
-                            <span
-                              key={dStr}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-100 text-rose-900 border border-rose-300 text-xs font-mono font-bold"
-                            >
-                              {dStr}
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setStudioSettings((prev) => ({
-                                    ...prev,
-                                    closedDates: (prev.closedDates || []).filter((x) => x !== dStr),
-                                  }))
-                                }
-                                title="Hapus tanggal libur"
-                                className="text-rose-700 hover:text-rose-950 font-bold cursor-pointer"
-                              >
-                                ×
-                              </button>
-                            </span>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="text-[11px] text-neutral-400 italic">
-                          Belum ada tanggal tutup/libur yang dijadwalkan.
-                        </p>
-                      )}
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div className="p-4 bg-neutral-50 border-2 border-neutral-950 rounded-xl">
-                        <label className="block text-[11px] uppercase tracking-wider font-bold text-neutral-800 mb-1.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                           No. WhatsApp Studio 1 (Syeh Quro)
                         </label>
                         <input
@@ -7678,15 +7841,12 @@ export default function AdminDashboardPage() {
                             }))
                           }
                           placeholder="Contoh: 081234567890"
-                          className="w-full px-3.5 py-2.5 bg-white border-2 border-neutral-950 rounded-xl text-sm font-mono font-bold text-neutral-950 focus:outline-none"
+                          className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-mono font-semibold text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10"
                         />
-                        <p className="text-[11px] text-neutral-500 mt-2">
-                          Tujuan tombol &ldquo;Konfirmasi via WhatsApp&rdquo; untuk booking Cabang 1.
-                        </p>
                       </div>
 
-                      <div className="p-4 bg-neutral-50 border-2 border-neutral-950 rounded-xl">
-                        <label className="block text-[11px] uppercase tracking-wider font-bold text-neutral-800 mb-1.5">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                           No. WhatsApp Studio 2 (Telukjambe)
                         </label>
                         <input
@@ -7699,43 +7859,79 @@ export default function AdminDashboardPage() {
                             }))
                           }
                           placeholder="Contoh: 081234567890"
-                          className="w-full px-3.5 py-2.5 bg-white border-2 border-neutral-950 rounded-xl text-sm font-mono font-bold text-neutral-950 focus:outline-none"
+                          className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-mono font-semibold text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10"
                         />
-                        <p className="text-[11px] text-neutral-500 mt-2">
-                          Tujuan tombol &ldquo;Konfirmasi via WhatsApp&rdquo; untuk booking Cabang 2.
-                        </p>
                       </div>
                     </div>
+                  </div>
+                </div>
 
-                  <div className="p-4 bg-neutral-950 text-white rounded-xl border-2 border-neutral-950 text-xs space-y-1">
-                    <div className="font-bold uppercase tracking-wider text-neutral-300 text-[10px]">
+                {/* Right Column (4 cols): Ringkasan & Tombol Simpan (Desaka Style) */}
+                <div className="lg:col-span-4 space-y-4 lg:sticky lg:top-4">
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm space-y-3">
+                    <h4 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-2.5">
                       Ringkasan Aturan Aktif
+                    </h4>
+                    <div className="space-y-2.5 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Jam Operasional</span>
+                        <span className="font-mono font-semibold text-slate-900">
+                          {studioSettings.attendanceStartTime} – {studioSettings.attendanceEndTime} WIB
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Target Loyalty</span>
+                        <span className="font-semibold text-slate-900">
+                          {studioSettings.loyaltyTargetCuts}x Cukur Gratis 1x
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Maksimal Kasbon</span>
+                        <span className="font-mono font-semibold text-blue-600">
+                          Rp {studioSettings.maxKasbonAmount.toLocaleString("id-ID")}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Jatah Libur</span>
+                        <span className="font-semibold text-slate-900">
+                          {studioSettings.monthlyLeaveLimit} hari/bulan
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Denda Libur</span>
+                        <span className="font-semibold text-slate-900">
+                          Gaji Pokok ÷ 30 / hari
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Denda Terlambat</span>
+                        <span className="font-semibold text-slate-900">
+                          {studioSettings.latePenaltyPercent}% / 3 jam
+                        </span>
+                      </div>
                     </div>
-                    <div>
-                      Jam Operasional Normal: <span className="font-mono font-bold">{studioSettings.attendanceStartTime} - {studioSettings.attendanceEndTime} WIB</span> • Loyalty: <span className="font-mono font-bold">Cukur {studioSettings.loyaltyTargetCuts}x Gratis 1x</span> • Maks. Kasbon: <span className="font-mono font-bold">Rp {studioSettings.maxKasbonAmount.toLocaleString("id-ID")}</span> • Jatah Libur: <span className="font-mono font-bold">{studioSettings.monthlyLeaveLimit} hari/bln (Potongan Rp {studioSettings.absencePenaltyPerDay.toLocaleString("id-ID")}/hari)</span>
-                    </div>
-                    <div className="text-neutral-300">
-                      Absen masuk di atas {studioSettings.attendanceStartTime} WIB = Terlambat. Transaksi di luar {studioSettings.attendanceStartTime} - {studioSettings.attendanceEndTime} WIB = Bonus Komisi Lembur.
+                    <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-xl text-[11px] text-blue-900 leading-relaxed">
+                      Absen lewat <strong>{studioSettings.attendanceStartTime} WIB</strong> tercatat terlambat. Transaksi di luar jam operasional dihitung bonus komisi lembur.
                     </div>
                   </div>
 
-                  <div className="flex justify-end">
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm space-y-2.5">
                     <button
                       type="submit"
                       disabled={isSavingSettings}
-                      className="px-6 py-2.5 bg-neutral-950 hover:bg-neutral-800 text-white text-xs font-bold uppercase tracking-wider rounded-xl border-2 border-neutral-950 shadow-[3px_3px_0px_#525252] cursor-pointer disabled:opacity-50"
+                      className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl shadow-xs cursor-pointer transition-colors disabled:opacity-50"
                     >
                       {isSavingSettings ? "Menyimpan..." : "Simpan Pengaturan General"}
                     </button>
                   </div>
-                </form>
+                </div>
               </div>
-            </div>
+            </form>
           )}
 
           {activeTab === "diagnostics" && user.role === "super_admin" && (
             <div className="space-y-6">
-              <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <h3 className="font-serif text-lg font-bold text-neutral-900">
                     Monitoring Error &amp; Heartbeat POS (Khusus Super Admin)
@@ -7777,10 +7973,10 @@ export default function AdminDashboardPage() {
                         setIsSavingSettings(false);
                       }
                     }}
-                    className={`px-3.5 py-2 rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] cursor-pointer disabled:opacity-50 ${
+                    className={`px-3.5 py-2 rounded-xl border border-zinc-200 text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50 ${
                       studioSettings.diagnosticsHeartbeatEnabled
-                        ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
-                        : "bg-amber-100 text-amber-800 hover:bg-amber-200"
+                        ? "bg-zinc-100 text-zinc-800 border border-zinc-200 hover:bg-emerald-200"
+                        : "bg-zinc-200 text-zinc-800 hover:bg-amber-200"
                     }`}
                   >
                     {studioSettings.diagnosticsHeartbeatEnabled ? "Heartbeat: AKTIF" : "Heartbeat: NONAKTIF"}
@@ -7789,7 +7985,7 @@ export default function AdminDashboardPage() {
                     type="button"
                     onClick={() => loadDiagnostics()}
                     disabled={diagLoading}
-                    className="px-4 py-2 bg-neutral-950 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold cursor-pointer disabled:opacity-50"
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl border border-blue-600 text-xs font-bold cursor-pointer disabled:opacity-50"
                   >
                     {diagLoading ? "Memuat..." : "Muat Ulang Data"}
                   </button>
@@ -7797,7 +7993,7 @@ export default function AdminDashboardPage() {
               </div>
 
               {/* Filters */}
-              <div className="bg-white p-4 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+              <div className="bg-white p-4 rounded-xl border border-zinc-200 shadow-sm grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
                 <div>
                   <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">Tanggal</label>
                   <input
@@ -7807,7 +8003,7 @@ export default function AdminDashboardPage() {
                       setDiagFilterDate(e.target.value);
                       loadDiagnostics({ date: e.target.value });
                     }}
-                    className="w-full px-3 py-1.5 border-2 border-neutral-950 rounded-xl bg-white"
+                    className="w-full px-3 py-1.5 border border-zinc-200 rounded-xl bg-white"
                   />
                 </div>
                 <div>
@@ -7818,7 +8014,7 @@ export default function AdminDashboardPage() {
                       setDiagFilterCode(e.target.value);
                       loadDiagnostics({ code: e.target.value });
                     }}
-                    className="w-full px-3 py-1.5 border-2 border-neutral-950 rounded-xl bg-white"
+                    className="w-full px-3 py-1.5 border border-zinc-200 rounded-xl bg-white"
                   >
                     <option value="all">Semua Kode</option>
                     <option value="POS-LOAD-001">POS-LOAD-001</option>
@@ -7839,7 +8035,7 @@ export default function AdminDashboardPage() {
                       setDiagFilterBranch(e.target.value);
                       loadDiagnostics({ branch: e.target.value });
                     }}
-                    className="w-full px-3 py-1.5 border-2 border-neutral-950 rounded-xl bg-white"
+                    className="w-full px-3 py-1.5 border border-zinc-200 rounded-xl bg-white"
                   >
                     <option value="all">Semua Cabang</option>
                     <option value="cabang1">cabang1 (Syeh Quro)</option>
@@ -7856,32 +8052,32 @@ export default function AdminDashboardPage() {
                       loadDiagnostics({ browser: e.target.value });
                     }}
                     placeholder="Contoh: Chrome / Android"
-                    className="w-full px-3 py-1.5 border-2 border-neutral-950 rounded-xl bg-white"
+                    className="w-full px-3 py-1.5 border border-zinc-200 rounded-xl bg-white"
                   />
                 </div>
               </div>
 
               {/* KPI Summary */}
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-                <div className="bg-white p-4 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-4 rounded-xl border border-zinc-200 shadow-sm">
                   <span className="text-[10px] uppercase font-bold text-neutral-500">Total Error Hari Ini</span>
                   <div className="text-2xl font-serif font-bold text-neutral-950 mt-1">
                     {diagData?.summary.totalToday ?? 0}
                   </div>
                 </div>
-                <div className="bg-white p-4 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-4 rounded-xl border border-zinc-200 shadow-sm">
                   <span className="text-[10px] uppercase font-bold text-neutral-500">Pengguna Terdampak</span>
                   <div className="text-2xl font-serif font-bold text-neutral-950 mt-1">
                     {diagData?.summary.affectedUsers ?? 0}
                   </div>
                 </div>
-                <div className="bg-white p-4 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-4 rounded-xl border border-zinc-200 shadow-sm">
                   <span className="text-[10px] uppercase font-bold text-neutral-500">Sesi Heartbeat</span>
                   <div className="text-2xl font-serif font-bold text-neutral-950 mt-1">
                     {diagData?.heartbeats.length ?? 0}
                   </div>
                 </div>
-                <div className="bg-white p-4 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-4 rounded-xl border border-zinc-200 shadow-sm">
                   <span className="text-[10px] uppercase font-bold text-neutral-500">Kejadian Terakhir</span>
                   <div className="text-xs font-mono font-bold text-neutral-800 mt-2">
                     {diagData?.summary.lastIncidentAt
@@ -7900,7 +8096,7 @@ export default function AdminDashboardPage() {
                     { title: "Per Route", items: diagData.summary.byRoute },
                     { title: "Per Cabang", items: diagData.summary.byBranch },
                   ].map((grp) => (
-                    <div key={grp.title} className="bg-white p-4 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                    <div key={grp.title} className="bg-white p-4 rounded-xl border border-zinc-200 shadow-sm">
                       <h4 className="font-bold text-[11px] uppercase tracking-wider text-neutral-500 mb-2">{grp.title}</h4>
                       {grp.items.length === 0 ? (
                         <p className="text-neutral-400 text-[11px]">Belum ada data.</p>
@@ -7920,13 +8116,13 @@ export default function AdminDashboardPage() {
               )}
 
               {/* Heartbeats Table */}
-              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+              <div className="bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden">
                 <div className="p-4 border-b border-neutral-200">
                   <h4 className="font-serif text-base font-bold text-neutral-900">Status Heartbeat Perangkat</h4>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-neutral-950 text-white text-[10px] uppercase font-bold">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 text-[10px] uppercase font-semibold">
                       <tr>
                         <th className="p-3">User / Role</th>
                         <th className="p-3">Cabang</th>
@@ -7953,7 +8149,7 @@ export default function AdminDashboardPage() {
                                 hb.inferredState.startsWith("Indikasi")
                                   ? "bg-rose-100 text-rose-800"
                                   : hb.inferredState === "Aktif"
-                                  ? "bg-emerald-100 text-emerald-800"
+                                  ? "bg-zinc-100 text-zinc-800 border border-zinc-200"
                                   : "bg-neutral-100 text-neutral-700"
                               }`}>
                                 {hb.inferredState}
@@ -7971,13 +8167,13 @@ export default function AdminDashboardPage() {
               </div>
 
               {/* Error Logs Table */}
-              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+              <div className="bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden">
                 <div className="p-4 border-b border-neutral-200">
                   <h4 className="font-serif text-base font-bold text-neutral-900">Detail Laporan Error (Deduplicated)</h4>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-neutral-950 text-white text-[10px] uppercase font-bold">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 text-[10px] uppercase font-semibold">
                       <tr>
                         <th className="p-3">ID &amp; Kode</th>
                         <th className="p-3">Pesan &amp; Endpoint</th>
@@ -8028,7 +8224,7 @@ export default function AdminDashboardPage() {
 
           {activeTab === "customers" && (
             <div className="space-y-6">
-              <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <h3 className="font-serif text-base font-bold text-neutral-900">
                     Manajemen Customer &amp; Kartu Loyalty Otomatis
@@ -8042,14 +8238,14 @@ export default function AdminDashboardPage() {
                   value={customerSearchQuery}
                   onChange={(e) => setCustomerSearchQuery(e.target.value)}
                   placeholder="Cari nama atau no. telepon..."
-                  className="px-3.5 py-2 border-2 border-neutral-950 rounded-xl text-xs w-full sm:w-64 focus:outline-none"
+                  className="px-3.5 py-2 border border-zinc-200 rounded-xl text-xs w-full sm:w-64 focus:outline-none"
                 />
               </div>
 
-              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+              <div className="bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase font-semibold text-slate-600 tracking-wider">
                       <tr>
                         <th className="p-3.5">Nama Customer</th>
                         <th className="p-3.5">No. Telepon</th>
@@ -8059,7 +8255,7 @@ export default function AdminDashboardPage() {
                         <th className="p-3.5">Kunjungan Terakhir</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y-2 divide-neutral-200 text-neutral-700">
+                    <tbody className="divide-y divide-slate-100 text-neutral-700">
                       {(() => {
                         const filtered = customerList.filter((c) => {
                           if (!customerSearchQuery.trim()) return true;
@@ -8112,7 +8308,7 @@ export default function AdminDashboardPage() {
           {activeTab === "reviews" && (
             <div className="space-y-6">
               {/* Header */}
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                 <div>
                   <div className="flex items-center gap-2">
                     <h3 className="font-serif text-lg font-bold text-neutral-900">
@@ -8121,8 +8317,8 @@ export default function AdminDashboardPage() {
                     <span
                       className={`text-[10px] font-bold px-2.5 py-0.5 rounded-xl uppercase tracking-wider ${
                         user.role === "super_admin"
-                          ? "bg-amber-100 text-amber-800 border border-amber-200"
-                          : "bg-blue-100 text-blue-800 border border-blue-200"
+                          ? "bg-zinc-100 text-zinc-800 border border-zinc-200"
+                          : "bg-zinc-100 text-zinc-700 border border-zinc-200"
                       }`}
                     >
                       {user.role === "super_admin" ? "Semua Cabang (Super Admin)" : user.branchName}
@@ -8139,12 +8335,12 @@ export default function AdminDashboardPage() {
                   <div className="flex items-center gap-2 bg-neutral-900 text-white px-4 py-2.5 rounded-xl">
                     <span className="text-[10px] uppercase font-bold text-neutral-400">RATING RATA-RATA:</span>
                     <span className="font-serif font-bold text-base text-amber-400">
-                      {reviewList.filter((r) => r.capsterName.toLowerCase().includes(user.name.split(" ")[0].toLowerCase())).length > 0
+                      {reviewList.filter((r) => isSameCapster({ id: user.capsterId, name: user.name }, { capsterId: r.capsterId, capsterName: r.capsterName })).length > 0
                         ? (
                             reviewList
-                              .filter((r) => r.capsterName.toLowerCase().includes(user.name.split(" ")[0].toLowerCase()))
+                              .filter((r) => isSameCapster({ id: user.capsterId, name: user.name }, { capsterId: r.capsterId, capsterName: r.capsterName }))
                               .reduce((acc, r) => acc + r.rating, 0) /
-                            reviewList.filter((r) => r.capsterName.toLowerCase().includes(user.name.split(" ")[0].toLowerCase())).length
+                            reviewList.filter((r) => isSameCapster({ id: user.capsterId, name: user.name }, { capsterId: r.capsterId, capsterName: r.capsterName })).length
                           ).toFixed(2)
                         : "0.0"}{" "}
                       / 5.0
@@ -8156,14 +8352,14 @@ export default function AdminDashboardPage() {
 
               {/* Review KPI Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TOTAL ULASAN DITERIMA
                   </span>
                   <div className="text-2xl font-bold text-neutral-900 mt-2 font-serif">
                     {reviewList.filter((r) =>
                       user.role === "capster"
-                        ? r.capsterName.toLowerCase().includes(user.name.split(" ")[0].toLowerCase())
+                        ? isSameCapster({ id: user.capsterId, name: user.name }, { capsterId: r.capsterId, capsterName: r.capsterName })
                         : true
                     ).length} Ulasan
                   </div>
@@ -8172,7 +8368,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TINGKAT KEPUASAN (CSAT)
                   </span>
@@ -8184,7 +8380,7 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
-                <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TAG TERPOPULER
                   </span>
@@ -8203,7 +8399,7 @@ export default function AdminDashboardPage() {
               </div>
 
               {/* Review List Cards */}
-              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+              <div className="bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden">
                 <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
                   <div>
                     <h4 className="font-serif text-sm font-bold text-neutral-900">
@@ -8215,11 +8411,11 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
 
-                <div className="divide-y-2 divide-neutral-200 p-4 space-y-4">
+                <div className="divide-y divide-slate-100 p-4 space-y-4">
                   {reviewList
                     .filter((r) =>
                       user.role === "capster"
-                        ? r.capsterName.toLowerCase().includes(user.name.split(" ")[0].toLowerCase())
+                        ? isSameCapster({ id: user.capsterId, name: user.name }, { capsterId: r.capsterId, capsterName: r.capsterName })
                         : effectiveBranch === "all"
                         ? true
                         : r.branchId === effectiveBranch
@@ -8269,7 +8465,7 @@ export default function AdminDashboardPage() {
             <div className="space-y-6">
               {capsterPageMode === "form" ? (
                 /* INLINE PAGE DETAIL: TAMBAH / EDIT CAPSTER */
-                <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                <div className="bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden">
                   <div className="p-5 border-b border-neutral-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                       <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-neutral-400 block">
@@ -8285,7 +8481,7 @@ export default function AdminDashboardPage() {
                         setCapsterPageMode("list");
                         setEditingCapsterId(null);
                       }}
-                      className="px-3.5 py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none border-2 border-neutral-950 cursor-pointer"
+                      className="px-3.5 py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-xl border border-zinc-200 text-xs font-bold shadow-xs active:scale-[0.99] border border-zinc-200 cursor-pointer"
                     >
                       Kembali ke Daftar Capster
                     </button>
@@ -8310,7 +8506,7 @@ export default function AdminDashboardPage() {
                               setNewCapsterForm({ ...newCapsterForm, name: e.target.value })
                             }
                             placeholder="Contoh: Andri Wijaya"
-                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
+                            className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                           />
                         </div>
 
@@ -8326,7 +8522,7 @@ export default function AdminDashboardPage() {
                               setNewCapsterForm({ ...newCapsterForm, nikKtp: e.target.value.replace(/\D/g, "").slice(0, 16) })
                             }
                             placeholder="Contoh: 3215011204950001"
-                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs font-mono focus:outline-none focus:border-neutral-900"
+                            className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs font-mono focus:outline-none focus:border-neutral-900"
                           />
                         </div>
 
@@ -8342,7 +8538,7 @@ export default function AdminDashboardPage() {
                               setNewCapsterForm({ ...newCapsterForm, phone: e.target.value })
                             }
                             placeholder="Contoh: 0812-3456-7890"
-                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
+                            className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                           />
                         </div>
                       </div>
@@ -8351,11 +8547,11 @@ export default function AdminDashboardPage() {
                         <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
                           Foto Profil Capster (Opsional — jika kosong tampil Logo Monokrom)
                         </label>
-                        <div className="flex flex-wrap items-center gap-3 p-3 bg-neutral-50 border-2 border-neutral-950 rounded-xl">
+                        <div className="flex flex-wrap items-center gap-3 p-3 bg-neutral-50 border border-zinc-200 rounded-xl">
                           <img
                             src={newCapsterForm.photoUrl || "/images/monokromlogo.jpeg"}
                             alt="Preview Foto Capster"
-                            className="w-14 h-14 object-cover rounded-xl border-2 border-neutral-950 bg-white flex-shrink-0"
+                            className="w-14 h-14 object-cover rounded-xl border border-zinc-200 bg-white flex-shrink-0"
                           />
                           <div className="flex-1 min-w-[180px] space-y-1.5">
                             <input
@@ -8411,7 +8607,7 @@ export default function AdminDashboardPage() {
                             setNewCapsterForm({ ...newCapsterForm, address: e.target.value })
                           }
                           placeholder="Contoh: Jl. Syeh Quro No. 45, Karawang Wetan"
-                          className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
+                          className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                         />
                       </div>
                     </div>
@@ -8434,7 +8630,7 @@ export default function AdminDashboardPage() {
                                 branchId: e.target.value as "cabang1" | "cabang2",
                               })
                             }
-                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                            className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
                           >
                             <option value="cabang1">Studio 1 — Syeh Quro</option>
                             <option value="cabang2">Studio 2 — Telukjambe</option>
@@ -8450,7 +8646,7 @@ export default function AdminDashboardPage() {
                             onChange={(e) =>
                               setNewCapsterForm({ ...newCapsterForm, role: e.target.value })
                             }
-                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                            className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
                           >
                             <option value="Senior Barber">Senior Barber</option>
                             <option value="Master Barber">Master Barber</option>
@@ -8467,7 +8663,7 @@ export default function AdminDashboardPage() {
                       <h4 className="text-[11px] uppercase font-bold tracking-wider text-neutral-500 border-b border-neutral-100 pb-1.5">
                         3. Manajemen Gaji Bulanan &amp; Komisi
                       </h4>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-neutral-50 p-4 rounded-xl border-2 border-neutral-950">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-neutral-50 p-4 rounded-xl border border-zinc-200">
                         <div>
                           <label className="block text-[10px] uppercase font-bold text-neutral-600 mb-1">
                             Gaji Pokok Bulanan (Rp) *
@@ -8481,7 +8677,7 @@ export default function AdminDashboardPage() {
                               setNewCapsterForm({ ...newCapsterForm, baseMonthlyPay: parseRibuan(e.target.value) })
                             }
                             placeholder="1.300.000"
-                            className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs bg-white font-mono font-bold focus:outline-none focus:border-neutral-900"
+                            className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs bg-white font-mono font-bold focus:outline-none focus:border-neutral-900"
                           />
                         </div>
                         <div>
@@ -8499,7 +8695,7 @@ export default function AdminDashboardPage() {
                                   serviceCommissionRate: nextType === "percent" ? 40 : 15000,
                                 });
                               }}
-                              className="px-2 py-2 border-2 border-neutral-950 rounded-xl text-[11px] font-bold bg-white focus:outline-none flex-shrink-0"
+                              className="px-2 py-2 border border-zinc-200 rounded-xl text-[11px] font-bold bg-white focus:outline-none flex-shrink-0"
                             >
                               <option value="percent">%</option>
                               <option value="fixed">Rp</option>
@@ -8521,7 +8717,7 @@ export default function AdminDashboardPage() {
                                 setNewCapsterForm({ ...newCapsterForm, serviceCommissionRate: val });
                               }}
                               placeholder={newCapsterForm.serviceCommissionType === "fixed" ? "15.000" : "40"}
-                              className="flex-1 min-w-0 w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs bg-white font-mono font-bold focus:outline-none focus:border-neutral-900"
+                              className="flex-1 min-w-0 w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs bg-white font-mono font-bold focus:outline-none focus:border-neutral-900"
                             />
                           </div>
                         </div>
@@ -8540,7 +8736,7 @@ export default function AdminDashboardPage() {
                                   productCommissionRate: nextType === "percent" ? 10 : 10000,
                                 });
                               }}
-                              className="px-2 py-2 border-2 border-neutral-950 rounded-xl text-[11px] font-bold bg-white focus:outline-none flex-shrink-0"
+                              className="px-2 py-2 border border-zinc-200 rounded-xl text-[11px] font-bold bg-white focus:outline-none flex-shrink-0"
                             >
                               <option value="percent">%</option>
                               <option value="fixed">Rp</option>
@@ -8562,7 +8758,7 @@ export default function AdminDashboardPage() {
                                 setNewCapsterForm({ ...newCapsterForm, productCommissionRate: val });
                               }}
                               placeholder={newCapsterForm.productCommissionType === "fixed" ? "10.000" : "10"}
-                              className="flex-1 min-w-0 w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs bg-white font-mono font-bold focus:outline-none focus:border-neutral-900"
+                              className="flex-1 min-w-0 w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs bg-white font-mono font-bold focus:outline-none focus:border-neutral-900"
                             />
                           </div>
                         </div>
@@ -8651,7 +8847,7 @@ export default function AdminDashboardPage() {
                                         ),
                                       });
                                     }}
-                                    className="px-2 py-1.5 border-2 border-neutral-950 rounded-xl text-[11px] font-bold bg-white focus:outline-none flex-shrink-0"
+                                    className="px-2 py-1.5 border border-zinc-200 rounded-xl text-[11px] font-bold bg-white focus:outline-none flex-shrink-0"
                                   >
                                     <option value="fixed">Rp / Kepala</option>
                                     <option value="percent">Persen (%)</option>
@@ -8677,7 +8873,7 @@ export default function AdminDashboardPage() {
                                       });
                                     }}
                                     placeholder={existingRule.type === "fixed" ? "15.000" : "20"}
-                                    className="flex-1 min-w-0 w-full px-2.5 py-1.5 border-2 border-neutral-950 rounded-xl text-xs font-mono font-bold bg-white focus:outline-none"
+                                    className="flex-1 min-w-0 w-full px-2.5 py-1.5 border border-zinc-200 rounded-xl text-xs font-mono font-bold bg-white focus:outline-none"
                                   />
                                   <span className="text-[11px] font-bold text-neutral-600 flex-shrink-0">
                                     {existingRule.type === "fixed" ? "Rp" : "%"}
@@ -8697,13 +8893,13 @@ export default function AdminDashboardPage() {
                           setCapsterPageMode("list");
                           setEditingCapsterId(null);
                         }}
-                        className="px-4 py-2 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                        className="px-4 py-2 border border-zinc-200 rounded-xl text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
                       >
                         Batal
                       </button>
                       <button
                         type="submit"
-                        className="px-6 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+                        className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl border border-blue-600 text-xs font-bold shadow-xs active:scale-[0.99] cursor-pointer shadow-xs"
                       >
                         {editingCapsterId ? "Simpan Perubahan Data" : "Simpan & Terbitkan Akun"}
                       </button>
@@ -8714,13 +8910,13 @@ export default function AdminDashboardPage() {
                 /* LIST VIEW */
                 <>
                   {/* Header */}
-                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                     <div>
                       <div className="flex items-center gap-2">
                         <h3 className="font-serif text-lg font-bold text-neutral-900">
                           Manajemen Capster, KTP &amp; Gaji Bulanan
                         </h3>
-                        <span className="bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold px-2.5 py-0.5 rounded-xl uppercase tracking-wider">
+                        <span className="bg-zinc-100 text-zinc-800 border border-zinc-200 text-[10px] font-bold px-2.5 py-0.5 rounded-xl uppercase tracking-wider">
                           Super Admin Saja
                         </span>
                       </div>
@@ -8733,7 +8929,7 @@ export default function AdminDashboardPage() {
                       <button
                         type="button"
                         onClick={openAddCapsterPage}
-                        className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all shadow-[3px_3px_0px_#0a0a0a] cursor-pointer flex items-center gap-2"
+                        className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl border border-blue-600 text-xs font-bold shadow-xs active:scale-[0.99] transition-all shadow-xs cursor-pointer flex items-center gap-2"
                       >
                         <span>+ Tambah Capster Baru</span>
                       </button>
@@ -8742,7 +8938,7 @@ export default function AdminDashboardPage() {
 
                   {/* Newly Created Credential Alert Box */}
                   {createdCapsterCredential && (
-                    <div className="bg-emerald-50 border-2 border-emerald-400 rounded-xl p-5 shadow-[3px_3px_0px_#0a0a0a] space-y-3">
+                    <div className="bg-emerald-50 border-2 border-emerald-400 rounded-xl p-5 shadow-xs space-y-3">
                       <div className="flex items-start justify-between gap-4">
                         <div>
                           <span className="px-2 py-0.5 bg-emerald-600 text-white text-[10px] font-bold rounded-xl uppercase tracking-wider">
@@ -8791,7 +8987,7 @@ export default function AdminDashboardPage() {
                             navigator.clipboard?.writeText(text);
                             showToast("Kredensial login berhasil disalin ke clipboard!");
                           }}
-                          className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+                          className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl border border-zinc-200 text-xs font-bold shadow-xs active:scale-[0.99] cursor-pointer shadow-xs"
                         >
                           Salin Kredensial Login
                         </button>
@@ -8800,7 +8996,7 @@ export default function AdminDashboardPage() {
                   )}
 
                   {/* Registered Capsters Table */}
-                  <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+                  <div className="bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden">
                     <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
                       <div>
                         <h4 className="font-serif text-sm font-bold text-neutral-900">
@@ -8814,7 +9010,7 @@ export default function AdminDashboardPage() {
 
                     <div className="overflow-x-auto">
                       <table className="w-full text-left text-xs">
-                        <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                        <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase font-semibold text-slate-600 tracking-wider">
                           <tr>
                             <th className="p-3.5">ID &amp; Nama Capster</th>
                             <th className="p-3.5">Cabang &amp; Posisi</th>
@@ -8824,7 +9020,7 @@ export default function AdminDashboardPage() {
                             <th className="p-3.5 text-center">Aksi</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y-2 divide-neutral-200">
+                        <tbody className="divide-y divide-slate-100">
                           {registeredCapsters
                             .filter((c) => (effectiveBranch === "all" ? true : c.branchId === effectiveBranch))
                             .map((c) => (
@@ -8838,7 +9034,7 @@ export default function AdminDashboardPage() {
                                   <span
                                     className={`px-2 py-0.5 rounded-xl text-[10px] font-bold inline-block ${
                                       c.branchId === "cabang1"
-                                        ? "bg-amber-100 text-amber-900 border border-amber-200"
+                                        ? "bg-zinc-100 text-zinc-800 border border-zinc-200"
                                         : "bg-indigo-100 text-indigo-900 border border-indigo-200"
                                     }`}
                                   >
@@ -8882,7 +9078,7 @@ export default function AdminDashboardPage() {
                                     <button
                                       type="button"
                                       onClick={() => openEditCapsterPage(c)}
-                                      className="px-2.5 py-1 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-[10px] font-bold cursor-pointer"
+                                      className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-[10px] font-bold cursor-pointer"
                                     >
                                       Edit
                                     </button>
@@ -8910,15 +9106,15 @@ export default function AdminDashboardPage() {
           {/* =========================================================================
               TAB: MANAJEMEN PAKET LAYANAN (SUPER ADMIN -> TAMPIL DI POS & LANDING PAGE)
           ========================================================================= */}
-          {activeTab === "packages" && (user.role === "super_admin" || user.role === "branch_admin") && (
+          {activeTab === "packages" && user.role === "super_admin" && (
             <div className="space-y-6">
-              <div className="bg-white p-5 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div>
                   <div className="flex items-center gap-2">
                     <h3 className="font-serif text-lg font-bold text-neutral-900">
                       Manajemen Paket Layanan Studio
                     </h3>
-                    <span className="bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold px-2.5 py-0.5 rounded-xl uppercase tracking-wider">
+                    <span className="bg-zinc-100 text-zinc-800 border border-zinc-200 text-[10px] font-bold px-2.5 py-0.5 rounded-xl uppercase tracking-wider">
                       Sinkron POS &amp; Landing Page
                     </span>
                   </div>
@@ -8929,14 +9125,14 @@ export default function AdminDashboardPage() {
                 <button
                   type="button"
                   onClick={() => setIsAddPackageOpen(!isAddPackageOpen)}
-                  className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer"
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl border border-blue-600 text-xs font-bold shadow-xs active:scale-[0.99] cursor-pointer"
                 >
                   {isAddPackageOpen ? "Tutup Form" : "+ Tambah Paket Baru"}
                 </button>
               </div>
 
               {isAddPackageOpen && (
-                <form onSubmit={handleCreatePackage} className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] space-y-4 text-xs">
+                <form onSubmit={handleCreatePackage} className="bg-white p-6 rounded-2xl border border-zinc-200/80 shadow-sm space-y-4 text-xs">
                   <h4 className="font-serif text-sm font-bold text-neutral-900 border-b border-neutral-100 pb-2">
                     Buat Paket Layanan Baru
                   </h4>
@@ -8951,7 +9147,7 @@ export default function AdminDashboardPage() {
                         value={newPackageForm.name}
                         onChange={(e) => setNewPackageForm({ ...newPackageForm, name: e.target.value })}
                         placeholder="Contoh: Signature Haircut & Style"
-                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
+                        className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                       />
                     </div>
                     <div>
@@ -8964,7 +9160,7 @@ export default function AdminDashboardPage() {
                         value={newPackageForm.duration}
                         onChange={(e) => setNewPackageForm({ ...newPackageForm, duration: e.target.value })}
                         placeholder="Contoh: 45 Min"
-                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
+                        className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                       />
                     </div>
                     <div>
@@ -8978,7 +9174,7 @@ export default function AdminDashboardPage() {
                         value={formatRibuan(newPackageForm.price)}
                         onChange={(e) => setNewPackageForm({ ...newPackageForm, price: parseRibuan(e.target.value) })}
                         placeholder="70.000"
-                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs font-mono font-bold focus:outline-none focus:border-neutral-900"
+                        className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs font-mono font-bold focus:outline-none focus:border-neutral-900"
                       />
                     </div>
                   </div>
@@ -8991,20 +9187,20 @@ export default function AdminDashboardPage() {
                       value={newPackageForm.desc}
                       onChange={(e) => setNewPackageForm({ ...newPackageForm, desc: e.target.value })}
                       placeholder="Contoh: Konsultasi bentuk wajah, cuci rambut, potongan presisi, hot towel & styling."
-                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
+                      className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                     />
                   </div>
                   <div className="flex justify-end gap-2">
                     <button
                       type="button"
                       onClick={() => setIsAddPackageOpen(false)}
-                      className="px-4 py-2 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                      className="px-4 py-2 border border-zinc-200 rounded-xl text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
                     >
                       Batal
                     </button>
                     <button
                       type="submit"
-                      className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-xs font-bold cursor-pointer"
+                      className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold cursor-pointer"
                     >
                       Simpan Paket
                     </button>
@@ -9012,10 +9208,10 @@ export default function AdminDashboardPage() {
                 </form>
               )}
 
-              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+              <div className="bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase font-semibold text-slate-600 tracking-wider">
                       <tr>
                         <th className="p-3.5">ID</th>
                         <th className="p-3.5">Nama Paket</th>
@@ -9025,7 +9221,7 @@ export default function AdminDashboardPage() {
                         <th className="p-3.5 text-center">Aksi</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y-2 divide-neutral-200 text-neutral-700">
+                    <tbody className="divide-y divide-slate-100 text-neutral-700">
                       {packageList.length === 0 ? (
                         <tr>
                           <td colSpan={6} className="p-6 text-center text-neutral-500">
@@ -9045,7 +9241,7 @@ export default function AdminDashboardPage() {
                                 <button
                                   type="button"
                                   onClick={() => openEditPackage(pkg)}
-                                  className="px-2.5 py-1 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-[10px] font-bold cursor-pointer"
+                                  className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-[10px] font-bold cursor-pointer"
                                 >
                                   Edit
                                 </button>
@@ -9073,24 +9269,44 @@ export default function AdminDashboardPage() {
           ========================================================================= */}
           {activeTab === "inventory" && (
             <div className="space-y-6">
-              <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="bg-white p-6 rounded-2xl border border-zinc-200/80 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4">
                 <div>
                   <h3 className="font-serif text-base font-bold text-neutral-900">Manajemen Stok Barang &amp; Alat</h3>
                   <p className="text-xs text-neutral-500">Pantau ketersediaan produk pomade, powder, serta alat potong studio</p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setIsAddStockOpen(!isAddStockOpen)}
-                  className="px-4 py-2 bg-neutral-900 text-white text-xs font-bold rounded-xl hover:bg-neutral-800 transition-colors cursor-pointer"
+                  onClick={() => {
+                    if (isAddStockOpen) {
+                      setIsAddStockOpen(false);
+                      setEditingStockId(null);
+                    } else {
+                      setEditingStockId(null);
+                      setNewStockForm({
+                        name: "",
+                        category: "Produk Styling",
+                        stock: 10,
+                        minStock: 3,
+                        unit: "Pcs",
+                        price: 65000,
+                        costPrice: 0,
+                        branchId: user.branch === "cabang2" ? "cabang2" : "cabang1",
+                      });
+                      setIsAddStockOpen(true);
+                    }
+                  }}
+                  className="px-4 py-2 bg-blue-600 text-white text-xs font-semibold rounded-xl hover:bg-blue-700 transition-colors cursor-pointer"
                 >
                   {isAddStockOpen ? "Tutup Form" : "+ Tambah Barang / Produk"}
                 </button>
               </div>
 
               {isAddStockOpen && (
-                <form onSubmit={handleCreateStock} className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] space-y-4 text-xs">
+                <form onSubmit={handleCreateStock} className="bg-white p-6 rounded-2xl border border-zinc-200/80 shadow-sm space-y-4 text-xs">
                   <h4 className="font-serif text-sm font-bold text-neutral-900 border-b border-neutral-100 pb-2">
-                    Tambah Barang / Produk Baru (Otomatis Tampil di Kasir POS)
+                    {editingStockId
+                      ? `Edit Barang & Tambah Stok (${editingStockId})`
+                      : "Tambah Barang / Produk Baru (Otomatis Tampil di Kasir POS)"}
                   </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div>
@@ -9103,7 +9319,7 @@ export default function AdminDashboardPage() {
                         value={newStockForm.name}
                         onChange={(e) => setNewStockForm({ ...newStockForm, name: e.target.value })}
                         placeholder="Contoh: Monokrom Matte Clay 100g"
-                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
+                        className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                       />
                     </div>
                     <div>
@@ -9113,7 +9329,7 @@ export default function AdminDashboardPage() {
                       <select
                         value={newStockForm.category}
                         onChange={(e) => setNewStockForm({ ...newStockForm, category: e.target.value })}
-                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs bg-white focus:outline-none focus:border-neutral-900"
+                        className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs bg-white focus:outline-none focus:border-neutral-900"
                       >
                         <option value="Produk Styling">Produk Styling</option>
                         <option value="Perawatan">Perawatan</option>
@@ -9131,9 +9347,22 @@ export default function AdminDashboardPage() {
                         value={formatRibuan(newStockForm.price)}
                         onChange={(e) => setNewStockForm({ ...newStockForm, price: parseRibuan(e.target.value) })}
                         placeholder="65.000"
-                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs font-mono font-bold focus:outline-none focus:border-neutral-900"
+                        className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs font-mono font-bold focus:outline-none focus:border-neutral-900"
                       />
                     </div>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                      Harga Modal / HPP (Rp)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={formatRibuan(newStockForm.costPrice)}
+                      onChange={(e) => setNewStockForm({ ...newStockForm, costPrice: parseRibuan(e.target.value) })}
+                      placeholder="35.000"
+                      className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs font-mono font-bold focus:outline-none focus:border-neutral-900"
+                    />
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div>
@@ -9146,7 +9375,7 @@ export default function AdminDashboardPage() {
                         min={0}
                         value={newStockForm.stock}
                         onChange={(e) => setNewStockForm({ ...newStockForm, stock: Number(e.target.value) })}
-                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
+                        className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                       />
                     </div>
                     <div>
@@ -9159,7 +9388,7 @@ export default function AdminDashboardPage() {
                         value={newStockForm.unit}
                         onChange={(e) => setNewStockForm({ ...newStockForm, unit: e.target.value })}
                         placeholder="Pcs / Botol / Box"
-                        className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
+                        className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                       />
                     </div>
                     {user.role === "super_admin" && (
@@ -9170,7 +9399,7 @@ export default function AdminDashboardPage() {
                         <select
                           value={newStockForm.branchId}
                           onChange={(e) => setNewStockForm({ ...newStockForm, branchId: e.target.value as "cabang1" | "cabang2" })}
-                          className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs bg-white focus:outline-none focus:border-neutral-900"
+                          className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs bg-white focus:outline-none focus:border-neutral-900"
                         >
                           <option value="cabang1">Studio 1 — Syeh Quro</option>
                           <option value="cabang2">Studio 2 — Telukjambe</option>
@@ -9181,26 +9410,29 @@ export default function AdminDashboardPage() {
                   <div className="flex justify-end gap-2">
                     <button
                       type="button"
-                      onClick={() => setIsAddStockOpen(false)}
-                      className="px-4 py-2 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                      onClick={() => {
+                        setIsAddStockOpen(false);
+                        setEditingStockId(null);
+                      }}
+                      className="px-4 py-2 border border-zinc-200 rounded-xl text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
                     >
                       Batal
                     </button>
                     <button
                       type="submit"
-                      className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-xs font-bold cursor-pointer"
+                      className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold cursor-pointer"
                     >
-                      Simpan Barang
+                      {editingStockId ? "Simpan Perubahan" : "Simpan Barang"}
                     </button>
                   </div>
                 </form>
               )}
 
               {/* Stock Table */}
-              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
+              <div className="bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase font-semibold text-slate-600 tracking-wider">
                       <tr>
                         <th className="p-3.5">ID</th>
                         <th className="p-3.5">Nama Barang / Produk</th>
@@ -9212,7 +9444,7 @@ export default function AdminDashboardPage() {
                         <th className="p-3.5">Aksi</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y-2 divide-neutral-200 text-neutral-700">
+                    <tbody className="divide-y divide-slate-100 text-neutral-700">
                       {filteredStock.map((stk) => {
                         const isLow = stk.stock <= stk.minStock;
                         return (
@@ -9231,7 +9463,7 @@ export default function AdminDashboardPage() {
                                   Menipis (Min: {stk.minStock})
                                 </span>
                               ) : (
-                                <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-xl text-[10px] font-bold">
+                                <span className="px-2 py-0.5 bg-zinc-100 text-zinc-800 border border-zinc-200 rounded-xl text-[10px] font-bold">
                                   Aman
                                 </span>
                               )}
@@ -9239,10 +9471,10 @@ export default function AdminDashboardPage() {
                             <td className="p-3.5">
                               <button
                                 type="button"
-                                onClick={() => handleAddStock(stk.id)}
-                                className="px-2.5 py-1 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 text-[11px] font-bold rounded-xl border-2 border-neutral-950 transition-colors cursor-pointer"
+                                onClick={() => openEditStock(stk)}
+                                className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-semibold rounded-xl border border-blue-200 transition-colors cursor-pointer whitespace-nowrap"
                               >
-                                + Stok
+                                + Stok / Edit
                               </button>
                             </td>
                           </tr>
@@ -9260,8 +9492,8 @@ export default function AdminDashboardPage() {
           ========================================================================= */}
           {activeTab === "kasbon" && (
             <div className="space-y-6">
-              {/* Form Ajukan Kasbon Baru */}
-              {(() => {
+              {/* Form Ajukan Kasbon Baru (Langsung terbuka untuk Capster; toggle untuk Admin/Super Admin) */}
+              {(user.role === "capster" || isKasbonFormOpen) && (() => {
                 const targetName = user.role === "capster" ? user.name : kasbonForm.capsterName;
                 const activeKasbonUsed = kasbonList
                   .filter(
@@ -9275,7 +9507,7 @@ export default function AdminDashboardPage() {
                 const isLimitReached = maxKasbonLimit > 0 && remainingKasbon <= 0;
 
                 return (
-              <div className="bg-white p-6 rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a]">
+              <div className="bg-white p-6 rounded-2xl border border-zinc-200/80 shadow-sm">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-neutral-100 mb-4">
                   <div>
                     <h3 className="font-serif text-base font-bold text-neutral-900">Form Pengajuan Kasbon Capster</h3>
@@ -9292,7 +9524,7 @@ export default function AdminDashboardPage() {
                         className={`text-xs px-2.5 py-1 rounded-xl font-bold ${
                           isLimitReached
                             ? "bg-rose-100 text-rose-700 border border-rose-300"
-                            : "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                            : "bg-zinc-100 text-zinc-800 border border-zinc-200 border border-emerald-300"
                         }`}
                       >
                         Sisa Limit: Rp {remainingKasbon.toLocaleString("id-ID")}
@@ -9318,7 +9550,7 @@ export default function AdminDashboardPage() {
                       onChange={(e) => setKasbonForm({ ...kasbonForm, capsterName: e.target.value })}
                       readOnly={user.role === "capster"}
                       required
-                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-neutral-50"
+                      className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-neutral-50"
                     />
                   </div>
 
@@ -9334,7 +9566,7 @@ export default function AdminDashboardPage() {
                       placeholder="Contoh: 300.000"
                       disabled={isLimitReached}
                       required
-                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs font-mono font-bold focus:outline-none focus:border-neutral-900 disabled:bg-neutral-100 disabled:cursor-not-allowed"
+                      className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs font-mono font-bold focus:outline-none focus:border-neutral-900 disabled:bg-neutral-100 disabled:cursor-not-allowed"
                     />
                   </div>
 
@@ -9349,7 +9581,7 @@ export default function AdminDashboardPage() {
                       placeholder="Contoh: Keperluan perbaikan motor"
                       disabled={isLimitReached}
                       required
-                      className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 disabled:bg-neutral-100 disabled:cursor-not-allowed"
+                      className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900 disabled:bg-neutral-100 disabled:cursor-not-allowed"
                     />
                   </div>
 
@@ -9357,7 +9589,7 @@ export default function AdminDashboardPage() {
                     <button
                       type="submit"
                       disabled={isLimitReached}
-                      className="px-6 py-2.5 bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-bold uppercase tracking-wider rounded-xl transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold uppercase tracking-wider rounded-xl transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {isLimitReached ? "Limit Kasbon Tercapai" : "Kirim Pengajuan Kasbon"}
                     </button>
@@ -9368,8 +9600,8 @@ export default function AdminDashboardPage() {
               })()}
 
               {/* Kasbon History Table & Approval Actions */}
-              <div className="bg-white rounded-xl border-2 border-neutral-950 shadow-[4px_4px_0px_#0a0a0a] overflow-hidden">
-                <div className="p-5 border-b border-neutral-200 flex items-center justify-between">
+              <div className="bg-white rounded-2xl border border-zinc-200/80 shadow-sm overflow-hidden">
+                <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h3 className="font-serif text-base font-bold text-neutral-900">Riwayat &amp; Status Kasbon</h3>
                     <p className="text-xs text-neutral-500">
@@ -9378,11 +9610,20 @@ export default function AdminDashboardPage() {
                         : "Status pengajuan kasbon Anda di cabang ini"}
                     </p>
                   </div>
+                  {user.role !== "capster" && (
+                    <button
+                      type="button"
+                      onClick={() => setIsKasbonFormOpen((prev) => !prev)}
+                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold cursor-pointer transition-colors self-start sm:self-auto"
+                    >
+                      {isKasbonFormOpen ? "Tutup Form Kasbon" : "+ Ajukan Kasbon"}
+                    </button>
+                  )}
                 </div>
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white tracking-wider">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase font-semibold text-slate-600 tracking-wider">
                       <tr>
                         <th className="p-3.5">ID Kasbon</th>
                         <th className="p-3.5">Nama Capster</th>
@@ -9394,7 +9635,7 @@ export default function AdminDashboardPage() {
                         {user.role === "super_admin" && <th className="p-3.5 text-right">Aksi Super Admin</th>}
                       </tr>
                     </thead>
-                    <tbody className="divide-y-2 divide-neutral-200 text-neutral-700">
+                    <tbody className="divide-y divide-slate-100 text-neutral-700">
                       {filteredKasbon.map((k) => (
                         <tr key={k.id}>
                           <td className="p-3.5 font-mono font-bold text-neutral-900">{k.id}</td>
@@ -9407,9 +9648,9 @@ export default function AdminDashboardPage() {
                             <span
                               className={`px-2.5 py-0.5 rounded-xl text-[10px] font-bold ${
                                 k.status === "Disetujui"
-                                  ? "bg-emerald-100 text-emerald-800"
+                                  ? "bg-zinc-100 text-zinc-800 border border-zinc-200"
                                   : k.status === "Menunggu"
-                                  ? "bg-amber-100 text-amber-800"
+                                  ? "bg-zinc-200 text-zinc-800"
                                   : "bg-rose-100 text-rose-800"
                               }`}
                             >
@@ -9423,14 +9664,14 @@ export default function AdminDashboardPage() {
                                   <button
                                     type="button"
                                     onClick={() => handleUpdateKasbonStatus(k.id, "Disetujui")}
-                                    className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[10px] font-bold cursor-pointer"
+                                    className="px-2 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-[10px] font-bold cursor-pointer"
                                   >
                                     Setujui
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => handleUpdateKasbonStatus(k.id, "Ditolak")}
-                                    className="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-[10px] font-bold cursor-pointer"
+                                    className="px-2 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-[10px] font-bold cursor-pointer"
                                   >
                                     Tolak 
                                   </button>
@@ -9448,6 +9689,7 @@ export default function AdminDashboardPage() {
               </div>
             </div>
           )}
+          </div>
         </main>
       </div>
 
@@ -9461,7 +9703,7 @@ export default function AdminDashboardPage() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-md w-full p-4 relative animate-in fade-in zoom-in-95"
+            className="bg-white rounded-xl border border-zinc-200 shadow-xl max-w-md w-full p-4 relative animate-in fade-in zoom-in-95"
           >
             <div className="flex items-center justify-between pb-3 border-b border-neutral-200">
               <span className="font-serif font-bold text-sm text-neutral-900">
@@ -9498,7 +9740,7 @@ export default function AdminDashboardPage() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-lg w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 relative animate-in fade-in zoom-in-95 duration-150 my-8"
+            className="bg-white rounded-xl border border-zinc-200 shadow-xl max-w-lg w-full p-6 text-neutral-900 font-sans border border-zinc-200 relative animate-in fade-in zoom-in-95 duration-150 my-8"
           >
             <div className="flex items-center justify-between pb-3 border-b border-neutral-200">
               <div>
@@ -9531,7 +9773,7 @@ export default function AdminDashboardPage() {
                       setNewBookingForm({ ...newBookingForm, customerName: e.target.value })
                     }
                     placeholder="Contoh: Mas Satria"
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                   />
                 </div>
 
@@ -9547,7 +9789,7 @@ export default function AdminDashboardPage() {
                       setNewBookingForm({ ...newBookingForm, phone: e.target.value })
                     }
                     placeholder="Contoh: 0812-3456-7890"
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                   />
                 </div>
               </div>
@@ -9565,7 +9807,7 @@ export default function AdminDashboardPage() {
                         branchId: e.target.value as "cabang1" | "cabang2",
                       })
                     }
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
                   >
                     <option value="cabang1">Studio 1 — Syeh Quro</option>
                     <option value="cabang2">Studio 2 — Telukjambe</option>
@@ -9583,7 +9825,7 @@ export default function AdminDashboardPage() {
                     onChange={(e) =>
                       setNewBookingForm({ ...newBookingForm, serviceName: e.target.value })
                     }
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
                   >
                     <option value="Signature Haircut & Style">Signature Haircut & Style (Rp 70k)</option>
                     <option value="The Monokrom Full Treatment">The Monokrom Full Treatment (Rp 110k)</option>
@@ -9603,7 +9845,7 @@ export default function AdminDashboardPage() {
                     onChange={(e) =>
                       setNewBookingForm({ ...newBookingForm, capsterName: e.target.value })
                     }
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
                   >
                     {registeredCapsters
                       .filter((c) =>
@@ -9631,7 +9873,7 @@ export default function AdminDashboardPage() {
                     onChange={(e) =>
                       setNewBookingForm({ ...newBookingForm, bookingDate: e.target.value })
                     }
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                   />
                 </div>
 
@@ -9644,7 +9886,7 @@ export default function AdminDashboardPage() {
                     onChange={(e) =>
                       setNewBookingForm({ ...newBookingForm, bookingTime: e.target.value })
                     }
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
                   >
                     {[
                       "10:00 WIB",
@@ -9688,7 +9930,7 @@ export default function AdminDashboardPage() {
                     setNewBookingForm({ ...newBookingForm, notes: e.target.value })
                   }
                   placeholder="Contoh: Mau model comma hair, bawa foto referensi"
-                  className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
+                  className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                 />
               </div>
 
@@ -9696,13 +9938,13 @@ export default function AdminDashboardPage() {
                 <button
                   type="button"
                   onClick={() => setIsAddBookingOpen(false)}
-                  className="px-4 py-2 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                  className="px-4 py-2 border border-zinc-200 rounded-xl text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-xs font-bold cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold cursor-pointer shadow-xs"
                 >
                   Simpan Jadwal Booking
                 </button>
@@ -9718,7 +9960,7 @@ export default function AdminDashboardPage() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-sm w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 relative animate-in fade-in zoom-in-95 duration-150 my-8"
+            className="bg-white rounded-xl border border-zinc-200 shadow-xl max-w-sm w-full p-6 text-neutral-900 font-sans border border-zinc-200 relative animate-in fade-in zoom-in-95 duration-150 my-8"
           >
             {/* Close Button */}
             <button
@@ -9814,7 +10056,7 @@ export default function AdminDashboardPage() {
               </div>
               <div className="flex justify-between text-[11px] pt-1">
                 <span className="text-neutral-500">Metode Pembayaran:</span>
-                <span className="font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-xl border border-emerald-200">
+                <span className="font-bold text-emerald-700 bg-zinc-100 px-2 py-0.5 rounded-xl border border-zinc-200">
                   {selectedReceipt.paymentMethod} (Lunas)
                 </span>
               </div>
@@ -9832,14 +10074,14 @@ export default function AdminDashboardPage() {
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="w-full py-2.5 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+                className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl border border-blue-600 text-xs font-bold shadow-xs active:scale-[0.99] transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
               >
                 <span>Cetak Struk</span>
               </button>
               <button
                 type="button"
                 onClick={() => setSelectedReceipt(null)}
-                className="w-full py-2.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer border-2 border-neutral-950"
+                className="w-full py-2.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-xl border border-zinc-200 text-xs font-bold shadow-xs active:scale-[0.99] transition-all cursor-pointer border border-zinc-200"
               >
                 Tutup
               </button>
@@ -9859,7 +10101,7 @@ export default function AdminDashboardPage() {
           <div
             id="payroll-slip-printable"
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-lg w-full p-6 text-neutral-900 font-sans relative animate-in fade-in zoom-in-95 my-8"
+            className="bg-white rounded-xl border border-zinc-200 shadow-xl max-w-lg w-full p-6 text-neutral-900 font-sans relative animate-in fade-in zoom-in-95 my-8"
           >
             {/* Close Button */}
             <button
@@ -9930,7 +10172,7 @@ export default function AdminDashboardPage() {
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-neutral-700">Komisi Treatment (Per Kepala / %):</span>
+                <span className="text-neutral-700">Komisi Jasa &amp; Treatment:</span>
                 <span className="font-semibold text-emerald-700">
                   +Rp {(selectedPayrollSlip.treatmentCommission || 0).toLocaleString("id-ID")}
                 </span>
@@ -9964,45 +10206,40 @@ export default function AdminDashboardPage() {
               )}
               {(selectedPayrollSlip.lateDeduction || 0) > 0 && (
                 <div className="flex justify-between text-rose-600 font-medium">
-                  <span>Potongan Keterlambatan ({selectedPayrollSlip.lateDaysCount || 0} hari • {selectedPayrollSlip.lateTotalBlocks || 0} blok):</span>
+                  <span>
+                    Potongan Keterlambatan ({selectedPayrollSlip.lateDaysCount || 0} hari • {selectedPayrollSlip.lateTotalBlocks || 0} blok):
+                  </span>
                   <span>-Rp {(selectedPayrollSlip.lateDeduction || 0).toLocaleString("id-ID")}</span>
                 </div>
               )}
             </div>
 
-            {/* Total Take Home Pay */}
-            <div className="py-3 text-xs">
-              <div className="flex justify-between items-center text-sm font-bold text-neutral-950 pt-1">
-                <span>TOTAL TAKE HOME PAY:</span>
-                <span className="font-serif text-lg text-emerald-700 font-extrabold">
-                  Rp {Math.max(
-                    0,
-                    selectedPayrollSlip.basePayTotal +
-                      selectedPayrollSlip.totalCommission -
-                      selectedPayrollSlip.kasbonDeduction -
-                      (selectedPayrollSlip.absenceDeduction || 0) -
-                      (selectedPayrollSlip.lateDeduction || 0)
-                  ).toLocaleString("id-ID")}
-                </span>
-              </div>
-              <span className="text-[10px] text-neutral-400 block mt-1">
-                *Telah ditransfer ke rekening capster bersangkutan atau dibayarkan tunai oleh finance.
+            {/* Take Home Pay */}
+            <div className="py-4 flex items-center justify-between">
+              <span className="text-sm font-bold text-slate-900">TAKE HOME PAY (GAJI BERSIH)</span>
+              <span className="text-xl font-bold font-mono text-blue-600">
+                Rp{" "}
+                {Math.max(
+                  0,
+                  (selectedPayrollSlip.basePayNet ?? selectedPayrollSlip.basePayTotal) +
+                    selectedPayrollSlip.totalCommission -
+                    (selectedPayrollSlip.kasbonDeduction || 0)
+                ).toLocaleString("id-ID")}
               </span>
             </div>
 
-            {/* Action Buttons */}
-            <div className="no-print mt-4 grid grid-cols-2 gap-2">
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="w-full py-2.5 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold cursor-pointer shadow-xs"
               >
-                <span>Cetak Slip Gaji</span>
+                Cetak Slip Gaji
               </button>
               <button
                 type="button"
                 onClick={() => setSelectedPayrollSlip(null)}
-                className="w-full py-2.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none transition-all cursor-pointer border-2 border-neutral-950"
+                className="px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
                 Tutup
               </button>
@@ -10012,83 +10249,78 @@ export default function AdminDashboardPage() {
       )}
 
       {/* =========================================================================
-          MODAL: BUAT KODE PROMO BARU (SUPER ADMIN)
+          MODAL: TERBITKAN KODE PROMO / VOUCHER BARU
       ========================================================================= */}
       {isAddPromoModalOpen && (
         <div
           onClick={() => setIsAddPromoModalOpen(false)}
-          className="fixed inset-0 bg-neutral-950/70 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto"
+          className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-lg w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 relative animate-in fade-in zoom-in-95 duration-150 my-8"
+            className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 text-slate-900 font-sans"
           >
-            <div className="flex items-center justify-between pb-3 border-b border-neutral-200">
+            <div className="flex items-start justify-between pb-3 border-b border-slate-100">
               <div>
-                <h3 className="font-serif text-base font-bold text-neutral-900">
+                <h3 className="text-base font-bold text-slate-900">
                   Terbitkan Kode Promo / Voucher Baru
                 </h3>
-                <p className="text-xs text-neutral-500">
+                <p className="text-[11px] text-slate-500 mt-0.5">
                   Buat kode diskon baru yang langsung dapat digunakan pada Point of Sale (POS).
                 </p>
               </div>
               <button
+                type="button"
                 onClick={() => setIsAddPromoModalOpen(false)}
-                className="text-neutral-400 hover:text-neutral-900 text-lg font-bold w-8 h-8 rounded-full flex items-center justify-center hover:bg-neutral-100 transition-colors cursor-pointer"
+                className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-500 font-bold cursor-pointer"
               >
-                
+                ×
               </button>
             </div>
 
-            <form onSubmit={handleCreatePromo} className="mt-4 space-y-3.5 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
-                    Kode Promo (Huruf Kapital) *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={newPromoForm.code}
-                    onChange={(e) =>
-                      setNewPromoForm({ ...newPromoForm, code: e.target.value.toUpperCase() })
-                    }
-                    placeholder="Contoh: PROMOJUMAT"
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs font-mono font-bold uppercase focus:outline-none focus:border-neutral-900"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
-                    Judul / Keterangan Promo *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={newPromoForm.title}
-                    onChange={(e) =>
-                      setNewPromoForm({ ...newPromoForm, title: e.target.value })
-                    }
-                    placeholder="Contoh: Diskon Khusus Weekend"
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
-                  />
-                </div>
+            <form onSubmit={handleCreatePromo} className="mt-4 space-y-3 text-xs">
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">
+                  Kode Promo (Huruf Kapital) *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newPromoForm.code}
+                  onChange={(e) => setNewPromoForm((prev) => ({ ...prev, code: e.target.value.toUpperCase() }))}
+                  placeholder="Contoh: MONOKROM20"
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl font-mono font-bold uppercase focus:outline-none focus:border-blue-600"
+                />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">
+                  Judul / Keterangan Promo *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newPromoForm.title}
+                  onChange={(e) => setNewPromoForm((prev) => ({ ...prev, title: e.target.value }))}
+                  placeholder="Contoh: Diskon Akhir Bulan 20%"
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:border-blue-600"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                  <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">
                     Jenis Diskon *
                   </label>
                   <select
                     value={newPromoForm.type}
                     onChange={(e) =>
-                      setNewPromoForm({
-                        ...newPromoForm,
-                        type: e.target.value as "percentage" | "fixed",
-                      })
+                      setNewPromoForm((prev) => ({
+                        ...prev,
+                        type: e.target.value === "fixed" ? "fixed" : "percentage",
+                      }))
                     }
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-semibold"
                   >
                     <option value="percentage">Persentase (%)</option>
                     <option value="fixed">Nominal Tetap (Rp)</option>
@@ -10096,70 +10328,69 @@ export default function AdminDashboardPage() {
                 </div>
 
                 <div>
-                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
-                    {newPromoForm.type === "percentage" ? "Besaran (%) *" : "Nominal Potongan (Rp) *"}
+                  <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">
+                    {newPromoForm.type === "percentage" ? "Nilai Diskon (%)" : "Nilai Potongan (Rp)"}
                   </label>
                   <input
                     type="text"
                     inputMode="numeric"
                     required
-                    value={newPromoForm.type === "fixed" ? formatRibuan(newPromoForm.discountValue) : newPromoForm.discountValue}
+                    value={newPromoForm.type === "percentage" ? newPromoForm.discountValue : formatRibuan(newPromoForm.discountValue)}
                     onChange={(e) =>
-                      setNewPromoForm({ ...newPromoForm, discountValue: parseRibuan(e.target.value) })
+                      setNewPromoForm((prev) => ({
+                        ...prev,
+                        discountValue:
+                          prev.type === "percentage"
+                            ? Math.min(100, Math.max(1, Number(e.target.value) || 0))
+                            : parseRibuan(e.target.value),
+                      }))
                     }
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs font-mono font-bold focus:outline-none focus:border-neutral-900"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl font-mono font-bold"
                   />
                 </div>
+              </div>
 
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                  <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">
                     Min. Belanja (Rp)
                   </label>
                   <input
                     type="text"
                     inputMode="numeric"
                     value={formatRibuan(newPromoForm.minOrder)}
-                    onChange={(e) =>
-                      setNewPromoForm({ ...newPromoForm, minOrder: parseRibuan(e.target.value) })
-                    }
-                    placeholder="50.000"
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs font-mono font-bold focus:outline-none focus:border-neutral-900"
+                    onChange={(e) => setNewPromoForm((prev) => ({ ...prev, minOrder: parseRibuan(e.target.value) }))}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl font-mono font-bold"
                   />
                 </div>
-              </div>
-
-              {newPromoForm.type === "percentage" && (
                 <div>
-                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                  <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">
                     Maksimal Potongan (Rp) — Kosong / 0 = Tanpa Batas
                   </label>
                   <input
                     type="text"
                     inputMode="numeric"
                     value={formatRibuan(newPromoForm.maxDiscount)}
-                    onChange={(e) =>
-                      setNewPromoForm({ ...newPromoForm, maxDiscount: parseRibuan(e.target.value) })
-                    }
-                    placeholder="Kosongkan agar diskon % penuh tanpa batas"
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs font-mono font-bold focus:outline-none focus:border-neutral-900"
+                    onChange={(e) => setNewPromoForm((prev) => ({ ...prev, maxDiscount: parseRibuan(e.target.value) }))}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl font-mono font-bold"
                   />
                 </div>
-              )}
+              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                  <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">
                     Cakupan Cabang Studio *
                   </label>
                   <select
                     value={newPromoForm.branchId}
                     onChange={(e) =>
-                      setNewPromoForm({
-                        ...newPromoForm,
+                      setNewPromoForm((prev) => ({
+                        ...prev,
                         branchId: e.target.value as "all" | "cabang1" | "cabang2",
-                      })
+                      }))
                     }
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-semibold"
                   >
                     <option value="all">Semua Cabang (Studio 1 &amp; 2)</option>
                     <option value="cabang1">Khusus Studio 1 (Syeh Quro)</option>
@@ -10168,32 +10399,30 @@ export default function AdminDashboardPage() {
                 </div>
 
                 <div>
-                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                  <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">
                     Batas Waktu Berlaku
                   </label>
                   <input
                     type="text"
                     value={newPromoForm.validUntil}
-                    onChange={(e) =>
-                      setNewPromoForm({ ...newPromoForm, validUntil: e.target.value })
-                    }
-                    placeholder="Contoh: 31 Des 2026"
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
+                    onChange={(e) => setNewPromoForm((prev) => ({ ...prev, validUntil: e.target.value }))}
+                    placeholder="31 Des 2026"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl"
                   />
                 </div>
               </div>
 
-              <div className="pt-2 flex items-center justify-end gap-2">
+              <div className="pt-3 flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setIsAddPromoModalOpen(false)}
-                  className="px-4 py-2 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                  className="px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl text-xs font-bold cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs cursor-pointer"
                 >
                   Terbitkan Voucher Promo
                 </button>
@@ -10202,47 +10431,40 @@ export default function AdminDashboardPage() {
           </div>
         </div>
       )}
-    
-      
+
       {/* =========================================================================
-          MODAL: REKAP PAYROLL BULANAN (CUSTOM POPUP RAPI)
+          MODAL: CETAK REKAP BULANAN PAYROLL
       ========================================================================= */}
       {isPayrollRecapOpen && (
         <div
           onClick={() => setIsPayrollRecapOpen(false)}
-          className="fixed inset-0 bg-neutral-950/70 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto"
+          className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4"
         >
-          <style media="print">{`@page { size: A4 landscape; margin: 8mm; }`}</style>
           <div
-            id="payroll-recap-printable"
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-6xl w-full p-6 text-neutral-900 font-sans relative animate-in fade-in zoom-in-95 my-8"
+            className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-4xl w-full p-6 text-slate-900 font-sans max-h-[90vh] overflow-y-auto"
           >
-            <div className="flex items-start justify-between pb-4 border-b-2 border-neutral-950">
+            <div className="flex items-start justify-between pb-4 border-b border-slate-200">
               <div>
-                <span className="text-[10px] font-bold uppercase tracking-[0.25em] text-neutral-500 block">
+                <span className="text-[10px] font-bold uppercase tracking-widest text-blue-600 block">
                   MONOKROM HAIR STUDIO KARAWANG • DOKUMEN RESMI
                 </span>
-                <h3 className="font-serif text-lg font-bold text-neutral-950 mt-0.5">
-                  Rekapitulasi Payroll Bulanan Capster — {payrollPeriodLabel}
+                <h3 className="text-lg font-bold text-slate-900 mt-0.5">
+                  Rekapitulasi Payroll Bulanan — {payrollPeriodLabel}
                 </h3>
-                <p className="text-[11px] text-neutral-500 mt-0.5">
-                  Cabang: {effectiveBranch === "all" ? "Semua Cabang (Studio 1 & 2)" : user.branchName} • Dicetak:{" "}
-                  {new Date().toLocaleString("id-ID", { timeZone: "Asia/Jakarta", dateStyle: "medium", timeStyle: "short" })} WIB
-                </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsPayrollRecapOpen(false)}
-                className="no-print text-neutral-400 hover:text-neutral-900 text-lg font-bold w-8 h-8 rounded-full flex items-center justify-center hover:bg-neutral-100 cursor-pointer"
+                className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-500 font-bold cursor-pointer"
               >
                 ×
               </button>
             </div>
 
             <div className="mt-4 overflow-x-auto">
-              <table className="w-full text-left text-[11px]">
-                <thead className="bg-neutral-950 border-b-2 border-neutral-950 text-[10px] uppercase font-bold text-white">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase font-semibold text-slate-600">
                   <tr>
                     <th className="p-2.5">Capster</th>
                     <th className="p-2.5">Cabang</th>
@@ -10258,217 +10480,144 @@ export default function AdminDashboardPage() {
                     <th className="p-2.5 text-center">Status</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y-2 divide-neutral-200">
+                <tbody className="divide-y divide-slate-100">
                   {payrollComputedRows.length === 0 ? (
                     <tr>
-                      <td colSpan={12} className="p-6 text-center text-neutral-500">
+                      <td colSpan={12} className="p-6 text-center text-slate-400">
                         Belum ada data capster terdaftar untuk direkap.
                       </td>
                     </tr>
                   ) : (
                     payrollComputedRows.map((row) => (
                       <tr key={row.capster.id}>
-                        <td className="p-2.5 font-bold text-neutral-900 whitespace-nowrap">{row.capster.name}</td>
-                        <td className="p-2.5 text-neutral-500 whitespace-nowrap">
-                          {row.capster.branchId === "cabang1" ? "Studio 1" : "Studio 2"}
-                        </td>
-                        <td className="p-2.5 text-center font-mono">{row.daysPresent} hr</td>
-                        <td className="p-2.5 text-right whitespace-nowrap">Rp {row.totalBasePay.toLocaleString("id-ID")}</td>
-                        <td className="p-2.5 text-right text-amber-700 whitespace-nowrap">Rp {row.serviceComm.toLocaleString("id-ID")}</td>
-                        <td className="p-2.5 text-right text-emerald-700 whitespace-nowrap">Rp {row.treatmentComm.toLocaleString("id-ID")}</td>
-                        <td className="p-2.5 text-right text-emerald-700 whitespace-nowrap">Rp {row.prodComm.toLocaleString("id-ID")}</td>
-                        <td className="p-2.5 text-right text-rose-600 whitespace-nowrap">-Rp {row.approvedKasbon.toLocaleString("id-ID")}</td>
-                        <td className="p-2.5 text-right text-rose-600 whitespace-nowrap">-Rp {row.absenceDeduction.toLocaleString("id-ID")}</td>
-                        <td className="p-2.5 text-right text-rose-600 whitespace-nowrap">-Rp {row.lateDeduction.toLocaleString("id-ID")}</td>
-                        <td className="p-2.5 text-right font-bold text-emerald-700 whitespace-nowrap">Rp {row.takeHomePay.toLocaleString("id-ID")}</td>
-                        <td className="p-2.5 text-center whitespace-nowrap">
-                          {row.paidRecord ? (
-                            <span className="px-2 py-0.5 rounded-xl bg-emerald-100 text-emerald-800 text-[10px] font-bold">
-                              Sudah Bayar
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded-xl bg-neutral-100 text-neutral-600 text-[10px] font-bold">
-                              Belum
-                            </span>
-                          )}
+                        <td className="p-2.5 font-semibold text-slate-900">{row.capster.name}</td>
+                        <td className="p-2.5 text-slate-600">{row.capster.branchId === "cabang1" ? "Studio 1" : "Studio 2"}</td>
+                        <td className="p-2.5 text-center">{row.daysPresent}h</td>
+                        <td className="p-2.5 text-right font-mono">Rp {row.totalBasePay.toLocaleString("id-ID")}</td>
+                        <td className="p-2.5 text-right font-mono">Rp {row.serviceComm.toLocaleString("id-ID")}</td>
+                        <td className="p-2.5 text-right font-mono">Rp {row.treatmentComm.toLocaleString("id-ID")}</td>
+                        <td className="p-2.5 text-right font-mono">Rp {row.prodComm.toLocaleString("id-ID")}</td>
+                        <td className="p-2.5 text-right font-mono text-rose-600">-Rp {row.approvedKasbon.toLocaleString("id-ID")}</td>
+                        <td className="p-2.5 text-right font-mono text-rose-600">-Rp {row.absenceDeduction.toLocaleString("id-ID")}</td>
+                        <td className="p-2.5 text-right font-mono text-rose-600">-Rp {row.lateDeduction.toLocaleString("id-ID")}</td>
+                        <td className="p-2.5 text-right font-mono font-bold text-slate-900">Rp {row.takeHomePay.toLocaleString("id-ID")}</td>
+                        <td className="p-2.5 text-center">
+                          <span className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold ${row.paidRecord ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"}`}>
+                            {row.paidRecord ? "Sudah Bayar" : "Belum"}
+                          </span>
                         </td>
                       </tr>
                     ))
                   )}
                 </tbody>
-                {payrollComputedRows.length > 0 && (
-                  <tfoot className="bg-neutral-100 border-t-2 border-neutral-950 font-bold text-[11px]">
-                    <tr>
-                      <td colSpan={3} className="p-2.5 text-right uppercase">Total ({payrollComputedRows.length} Capster)</td>
-                      <td className="p-2.5 text-right whitespace-nowrap">
-                        Rp {payrollComputedRows.reduce((s, r) => s + r.totalBasePay, 0).toLocaleString("id-ID")}
-                      </td>
-                      <td className="p-2.5 text-right text-amber-700 whitespace-nowrap">
-                        Rp {payrollComputedRows.reduce((s, r) => s + r.serviceComm, 0).toLocaleString("id-ID")}
-                      </td>
-                      <td className="p-2.5 text-right text-emerald-700 whitespace-nowrap">
-                        Rp {payrollComputedRows.reduce((s, r) => s + r.treatmentComm, 0).toLocaleString("id-ID")}
-                      </td>
-                      <td className="p-2.5 text-right text-emerald-700 whitespace-nowrap">
-                        Rp {payrollComputedRows.reduce((s, r) => s + r.prodComm, 0).toLocaleString("id-ID")}
-                      </td>
-                      <td className="p-2.5 text-right text-rose-600 whitespace-nowrap">
-                        -Rp {payrollComputedRows.reduce((s, r) => s + r.approvedKasbon, 0).toLocaleString("id-ID")}
-                      </td>
-                      <td className="p-2.5 text-right text-rose-600 whitespace-nowrap">
-                        -Rp {payrollComputedRows.reduce((s, r) => s + r.absenceDeduction, 0).toLocaleString("id-ID")}
-                      </td>
-                      <td className="p-2.5 text-right text-rose-600 whitespace-nowrap">
-                        -Rp {payrollComputedRows.reduce((s, r) => s + r.lateDeduction, 0).toLocaleString("id-ID")}
-                      </td>
-                      <td className="p-2.5 text-right text-emerald-700 whitespace-nowrap">
-                        Rp {payrollComputedRows.reduce((s, r) => s + r.takeHomePay, 0).toLocaleString("id-ID")}
-                      </td>
-                      <td></td>
-                    </tr>
-                  </tfoot>
-                )}
               </table>
             </div>
 
-            <div className="mt-6 pt-4 border-t border-dashed border-neutral-300 flex justify-end text-[11px] text-neutral-600">
-              <div className="text-center min-w-[180px]">
-                <span className="block font-semibold">Disetujui Oleh,</span>
-                <div className="h-12" />
-                <span className="font-bold text-neutral-900 border-t border-neutral-400 pt-1 block">
-                  Owner
-                </span>
+            <div className="mt-6 pt-4 border-t border-slate-200 flex items-center justify-between text-xs">
+              <div>
+                <span className="text-slate-500 block">Disetujui Oleh,</span>
+                <strong className="text-slate-900 block mt-6">Owner</strong>
               </div>
-            </div>
-
-            <div className="no-print mt-5 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setIsPayrollRecapOpen(false)}
-                className="px-4 py-2 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
-              >
-                Tutup
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  window.print();
-                  showToast("Menyiapkan dokumen cetak rekap payroll...");
-                }}
-                className="px-5 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[3px_3px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer"
-              >
-                Cetak Dokumen
-              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsPayrollRecapOpen(false)}
+                  className="px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Tutup
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs cursor-pointer"
+                >
+                  Cetak Dokumen
+                </button>
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      
       {/* =========================================================================
-          MODAL: DETAIL RESERVASI BOOKING PELANGGAN (BRUTALISM)
+          MODAL: DETAIL RESERVASI BOOKING
       ========================================================================= */}
       {selectedBookingDetail && (
         <div
           onClick={() => setSelectedBookingDetail(null)}
-          className="fixed inset-0 bg-neutral-950/70 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto"
+          className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-md w-full p-6 text-neutral-950 font-sans relative my-8"
+            className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 text-slate-900 font-sans space-y-4 text-xs"
           >
-            <div className="flex items-center justify-between pb-3 border-b-2 border-neutral-950">
-              <div>
-                <span className="font-mono text-[10px] font-bold uppercase text-neutral-500 block">
-                  {selectedBookingDetail.id}
-                </span>
-                <h3 className="font-serif text-base font-bold text-neutral-950">
-                  Detail Reservasi Booking
-                </h3>
-              </div>
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <h3 className="text-base font-bold text-slate-900">Detail Reservasi Booking</h3>
               <button
                 type="button"
                 onClick={() => setSelectedBookingDetail(null)}
-                className="w-8 h-8 border-2 border-neutral-950 bg-neutral-100 hover:bg-neutral-950 hover:text-white font-bold text-sm flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-500 font-bold cursor-pointer"
               >
                 ×
               </button>
             </div>
 
-            <div className="mt-4 space-y-2.5 text-xs">
-              <div className="flex justify-between py-1.5 border-b border-neutral-200">
-                <span className="text-neutral-500 font-semibold">Cabang Studio:</span>
-                <span className="font-bold text-neutral-950">{selectedBookingDetail.branchName}</span>
+            <div className="space-y-2.5">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Cabang Studio:</span>
+                <span className="font-semibold text-slate-900">{selectedBookingDetail.branchName}</span>
               </div>
-              <div className="flex justify-between py-1.5 border-b border-neutral-200">
-                <span className="text-neutral-500 font-semibold">Nama Pelanggan:</span>
-                <span className="font-bold text-neutral-950">{selectedBookingDetail.customerName}</span>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Nama Pelanggan:</span>
+                <span className="font-semibold text-slate-900">{selectedBookingDetail.customerName}</span>
               </div>
-              <div className="flex justify-between py-1.5 border-b border-neutral-200">
-                <span className="text-neutral-500 font-semibold">No. WhatsApp:</span>
-                <a
-                  href={`https://wa.me/${selectedBookingDetail.phone.replace(/\D/g, "")}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-bold text-emerald-700 underline"
-                >
-                  {selectedBookingDetail.phone}
-                </a>
+              <div className="flex justify-between">
+                <span className="text-slate-500">No. WhatsApp:</span>
+                <span className="font-mono font-semibold text-slate-900">{selectedBookingDetail.phone}</span>
               </div>
-              <div className="flex justify-between py-1.5 border-b border-neutral-200 gap-4">
-                <span className="text-neutral-500 font-semibold flex-shrink-0">Layanan:</span>
-                <span className="font-bold text-neutral-950 text-right">{selectedBookingDetail.serviceName}</span>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Layanan:</span>
+                <span className="font-semibold text-slate-900">{selectedBookingDetail.serviceName}</span>
               </div>
-              <div className="flex justify-between py-1.5 border-b border-neutral-200">
-                <span className="text-neutral-500 font-semibold">Tanggal &amp; Jam:</span>
-                <span className="font-mono font-bold text-neutral-950">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Tanggal &amp; Jam:</span>
+                <span className="font-semibold text-slate-900">
                   {selectedBookingDetail.bookingDate} • {selectedBookingDetail.bookingTime}
                 </span>
               </div>
-              <div className="flex justify-between py-1.5 border-b border-neutral-200">
-                <span className="text-neutral-500 font-semibold">Status:</span>
-                <span className="font-extrabold uppercase px-2 py-0.5 bg-neutral-950 text-white text-[10px]">
-                  {selectedBookingDetail.status}
-                </span>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Status:</span>
+                <span className="font-bold text-blue-700">{selectedBookingDetail.status}</span>
               </div>
-              <div className="pt-1">
-                <span className="text-neutral-500 font-semibold block mb-1">Catatan Pelanggan:</span>
-                <p className="p-3 bg-[#f4f4f0] border-2 border-neutral-950 text-xs text-neutral-800">
-                  {selectedBookingDetail.notes || "Tidak ada catatan tambahan."}
-                </p>
-              </div>
+              {selectedBookingDetail.notes && (
+                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/80">
+                  <span className="text-slate-500 block mb-1">Catatan Pelanggan:</span>
+                  <p className="text-slate-800">{selectedBookingDetail.notes}</p>
+                </div>
+              )}
             </div>
 
-            <div className="mt-5 pt-3 border-t-2 border-neutral-950 flex flex-wrap items-center justify-end gap-2">
-              {selectedBookingDetail.status === "Menunggu" && (
+            <div className="pt-3 border-t border-slate-100 flex flex-wrap justify-end gap-2">
+              {user.role !== "capster" && selectedBookingDetail.status === "Menunggu" && (
                 <button
                   type="button"
                   onClick={() => {
                     updateBookingStatus(selectedBookingDetail.id, "Terkonfirmasi");
                     setSelectedBookingDetail(null);
                   }}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white border-2 border-neutral-950 rounded-xl text-xs font-extrabold uppercase cursor-pointer shadow-[2px_2px_0px_#0a0a0a]"
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold cursor-pointer"
                 >
                   Konfirmasi (ACC)
                 </button>
               )}
-              {selectedBookingDetail.status !== "Dibatalkan" && selectedBookingDetail.status !== "Selesai" && (
+              {user.role !== "capster" && selectedBookingDetail.status !== "Dibatalkan" && selectedBookingDetail.status !== "Selesai" && (
                 <button
                   type="button"
                   onClick={() => {
-                    const target = selectedBookingDetail;
+                    updateBookingStatus(selectedBookingDetail.id, "Dibatalkan");
                     setSelectedBookingDetail(null);
-                    setConfirmModal({
-                      title: "Batalkan Booking",
-                      message: `Yakin ingin membatalkan booking untuk ${target.customerName}?`,
-                      onConfirm: () => {
-                        updateBookingStatus(target.id, "Dibatalkan");
-                        setConfirmModal(null);
-                        showToast("Booking berhasil dibatalkan.");
-                      },
-                    });
                   }}
-                  className="px-4 py-2 bg-rose-100 hover:bg-rose-200 text-rose-800 border-2 border-neutral-950 rounded-xl text-xs font-extrabold uppercase cursor-pointer"
+                  className="px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-semibold cursor-pointer"
                 >
                   Batalkan
                 </button>
@@ -10476,7 +10625,7 @@ export default function AdminDashboardPage() {
               <button
                 type="button"
                 onClick={() => setSelectedBookingDetail(null)}
-                className="px-4 py-2 bg-neutral-950 text-white border-2 border-neutral-950 rounded-xl text-xs font-bold uppercase cursor-pointer"
+                className="px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
                 Tutup
               </button>
@@ -10492,7 +10641,7 @@ export default function AdminDashboardPage() {
         <div
           className={`fixed top-5 right-5 z-[60] px-4 py-3 rounded-xl shadow-xl border text-xs font-bold flex items-center gap-3 animate-in fade-in slide-in-from-top-2 duration-200 ${
             toastMessage.type === "success"
-              ? "bg-neutral-950 text-white border-neutral-800"
+              ? "bg-slate-900 text-white border-slate-800"
               : "bg-rose-600 text-white border-rose-500"
           }`}
         >
@@ -10505,7 +10654,7 @@ export default function AdminDashboardPage() {
           <button
             type="button"
             onClick={() => setToastMessage(null)}
-            className="text-neutral-400 hover:text-white ml-2 cursor-pointer"
+            className="text-slate-400 hover:text-white ml-2 cursor-pointer"
           >
             ×
           </button>
@@ -10518,25 +10667,25 @@ export default function AdminDashboardPage() {
       {isAddExpenseModalOpen && (
         <div
           onClick={() => setIsAddExpenseModalOpen(false)}
-          className="fixed inset-0 bg-neutral-950/70 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-md w-full p-6 text-neutral-900 font-sans animate-in fade-in zoom-in-95 duration-150"
+            className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 text-slate-900 font-sans"
           >
-            <div className="flex items-center justify-between pb-3 border-b border-neutral-200">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div>
-                <h3 className="font-serif text-lg font-bold text-neutral-900">
+                <h3 className="text-base font-bold text-slate-900">
                   Catat Pengeluaran Operasional
                 </h3>
-                <p className="text-[11px] text-neutral-500">
+                <p className="text-[11px] text-slate-500">
                   Otomatis mengurangi estimasi Laba Bersih Studio.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsAddExpenseModalOpen(false)}
-                className="w-8 h-8 rounded-full hover:bg-neutral-100 text-neutral-500 font-bold cursor-pointer"
+                className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-500 font-bold cursor-pointer"
               >
                 ×
               </button>
@@ -10545,7 +10694,7 @@ export default function AdminDashboardPage() {
             <form onSubmit={handleAddExpense} className="mt-4 space-y-3 text-xs">
               {user.role === "super_admin" && selectedBranch === "all" && (
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                  <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">
                     Cabang Studio *
                   </label>
                   <select
@@ -10556,7 +10705,7 @@ export default function AdminDashboardPage() {
                         branchId: e.target.value === "cabang2" ? "cabang2" : "cabang1",
                       }))
                     }
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl bg-white font-semibold"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-semibold"
                   >
                     <option value="cabang1">Studio 1 — Syeh Quro</option>
                     <option value="cabang2">Studio 2 — Telukjambe</option>
@@ -10566,7 +10715,7 @@ export default function AdminDashboardPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                  <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">
                     Tanggal *
                   </label>
                   <input
@@ -10576,11 +10725,11 @@ export default function AdminDashboardPage() {
                     onChange={(e) =>
                       setExpenseForm((prev) => ({ ...prev, expenseDate: e.target.value }))
                     }
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl bg-white font-semibold"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-semibold"
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                  <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">
                     Kategori *
                   </label>
                   <select
@@ -10588,7 +10737,7 @@ export default function AdminDashboardPage() {
                     onChange={(e) =>
                       setExpenseForm((prev) => ({ ...prev, category: e.target.value }))
                     }
-                    className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl bg-white font-semibold"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-semibold"
                   >
                     <option value="Perlengkapan Studio">Perlengkapan Studio</option>
                     <option value="Listrik & Air">Listrik &amp; Air</option>
@@ -10600,7 +10749,7 @@ export default function AdminDashboardPage() {
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">
                   Nominal Pengeluaran (Rp) *
                 </label>
                 <input
@@ -10612,12 +10761,12 @@ export default function AdminDashboardPage() {
                     setExpenseForm((prev) => ({ ...prev, amount: parseRibuan(e.target.value) }))
                   }
                   placeholder="Contoh: 50.000"
-                  className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl bg-white font-mono font-bold"
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-mono font-bold"
                 />
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold uppercase text-neutral-500 mb-1">
+                <label className="block text-[10px] font-semibold uppercase text-slate-500 mb-1">
                   Keterangan *
                 </label>
                 <input
@@ -10628,7 +10777,7 @@ export default function AdminDashboardPage() {
                     setExpenseForm((prev) => ({ ...prev, description: e.target.value }))
                   }
                   placeholder="Contoh: Beli 2 air galon + tisu"
-                  className="w-full px-3 py-2 border-2 border-neutral-950 rounded-xl bg-white"
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white"
                 />
               </div>
 
@@ -10636,14 +10785,14 @@ export default function AdminDashboardPage() {
                 <button
                   type="button"
                   onClick={() => setIsAddExpenseModalOpen(false)}
-                  className="px-4 py-2 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                  className="px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={isSavingExpense}
-                  className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[3px_3px_0px_#0a0a0a] cursor-pointer disabled:opacity-50"
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs cursor-pointer disabled:opacity-50"
                 >
                   {isSavingExpense ? "Menyimpan..." : "Simpan Pengeluaran"}
                 </button>
@@ -10659,30 +10808,30 @@ export default function AdminDashboardPage() {
       {confirmModal && (
         <div
           onClick={() => setConfirmModal(null)}
-          className="fixed inset-0 bg-neutral-950/70 backdrop-blur-xs z-[60] flex items-center justify-center p-4"
+          className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-[60] flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-xl border-2 border-neutral-950 shadow-[6px_6px_0px_#0a0a0a] max-w-sm w-full p-6 text-neutral-900 font-sans border-2 border-neutral-950 animate-in fade-in zoom-in-95 duration-150"
+            className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-sm w-full p-6 text-slate-900 font-sans"
           >
-            <h3 className="font-serif text-base font-bold text-neutral-900">
+            <h3 className="text-base font-bold text-slate-900">
               {confirmModal.title}
             </h3>
-            <p className="text-xs text-neutral-600 mt-2 leading-relaxed">
+            <p className="text-xs text-slate-600 mt-2 leading-relaxed">
               {confirmModal.message}
             </p>
             <div className="mt-5 flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setConfirmModal(null)}
-                className="px-4 py-2 border-2 border-neutral-950 rounded-xl text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+                className="px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
                 Batal
               </button>
               <button
                 type="button"
                 onClick={confirmModal.onConfirm}
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl border-2 border-neutral-950 text-xs font-bold shadow-[2px_2px_0px_#0a0a0a] active:translate-x-[1px] active:translate-y-[1px] active:shadow-none cursor-pointer shadow-[3px_3px_0px_#0a0a0a]"
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold shadow-xs cursor-pointer"
               >
                 Ya, Hapus
               </button>
@@ -10690,7 +10839,6 @@ export default function AdminDashboardPage() {
           </div>
         </div>
       )}
-
     </div>
   );
 }

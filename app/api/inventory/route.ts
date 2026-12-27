@@ -22,12 +22,17 @@ export async function POST(req: Request) {
     minStock?: unknown;
     unit?: unknown;
     price?: unknown;
+    costPrice?: unknown;
   }>(req, 8192);
   if (!parsed.ok) return parsed.response;
 
   try {
     const body = parsed.data;
     const sql = getDb();
+    await sql`
+      ALTER TABLE inventory
+      ADD COLUMN IF NOT EXISTS cost_price INTEGER NOT NULL DEFAULT 0
+    `;
 
     const id = String(body.id || `ST-${Date.now().toString().slice(-4)}`).trim().slice(0, 30);
     const name = String(body.name || "").trim().slice(0, 120);
@@ -48,6 +53,7 @@ export async function POST(req: Request) {
     const minStock = Math.max(0, Math.floor(Number(body.minStock) || 3));
     const unit = String(body.unit || "Pcs").slice(0, 30);
     const price = Math.max(0, Math.floor(Number(body.price) || 0));
+    const costPrice = Math.max(0, Math.floor(Number(body.costPrice) || 0));
 
     // Prevent branch_admin from overwriting another branch's inventory item by ID
     if (session.role === "branch_admin") {
@@ -58,8 +64,8 @@ export async function POST(req: Request) {
     }
 
     await sql`
-      INSERT INTO inventory (id, name, branch_id, category, stock, min_stock, unit, price)
-      VALUES (${id}, ${name}, ${branchId}, ${category}, ${stock}, ${minStock}, ${unit}, ${price})
+      INSERT INTO inventory (id, name, branch_id, category, stock, min_stock, unit, price, cost_price)
+      VALUES (${id}, ${name}, ${branchId}, ${category}, ${stock}, ${minStock}, ${unit}, ${price}, ${costPrice})
       ON CONFLICT (id) DO UPDATE SET
         name = EXCLUDED.name,
         branch_id = EXCLUDED.branch_id,
@@ -68,6 +74,7 @@ export async function POST(req: Request) {
         min_stock = EXCLUDED.min_stock,
         unit = EXCLUDED.unit,
         price = EXCLUDED.price,
+        cost_price = EXCLUDED.cost_price,
         updated_at = NOW()
     `;
 

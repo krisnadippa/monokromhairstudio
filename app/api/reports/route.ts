@@ -71,38 +71,39 @@ export async function GET(req: Request) {
 
     const sql = getDb();
 
-    const safeQuery = async <T,>(fn: () => Promise<T[]>): Promise<T[]> => {
+    const safeQuery = async <T,>(label: string, fn: () => Promise<T[]>): Promise<T[]> => {
       try {
         return await fn();
-      } catch {
+      } catch (e) {
+        console.error(`GET /api/reports [${label}] error:`, e);
         return [];
       }
     };
 
     const [trxRows, capsterRows, expenseRows, payrollPayRows, settingsRows] = await Promise.all([
-      safeQuery(() =>
+      safeQuery("transactions", () =>
         effectiveBranch === "all"
-          ? sql`SELECT id, branch_id, capster_id, capster_name, items, total_amount, status, capster_commission, commission_snapshot, created_at FROM transactions WHERE status = 'Lunas' ORDER BY created_at DESC, id DESC`
-          : sql`SELECT id, branch_id, capster_id, capster_name, items, total_amount, status, capster_commission, commission_snapshot, created_at FROM transactions WHERE branch_id = ${effectiveBranch} AND status = 'Lunas' ORDER BY created_at DESC, id DESC`
+          ? sql`SELECT * FROM transactions WHERE status = 'Lunas' ORDER BY created_at DESC, id DESC`
+          : sql`SELECT * FROM transactions WHERE branch_id = ${effectiveBranch} AND status = 'Lunas' ORDER BY created_at DESC, id DESC`
       ),
-      safeQuery(() =>
-        sql`SELECT id, name, service_commission_rate, service_commission_type, product_commission_rate, product_commission_type, treatment_commissions FROM capsters`
+      safeQuery("capsters", () =>
+        sql`SELECT * FROM capsters`
       ),
-      safeQuery(() =>
+      safeQuery("expenses", () =>
         session.role === "capster"
           ? Promise.resolve([])
           : effectiveBranch === "all"
           ? sql`SELECT amount, expense_date FROM expenses`
           : sql`SELECT amount, expense_date FROM expenses WHERE branch_id = ${effectiveBranch}`
       ),
-      safeQuery(() =>
+      safeQuery("payroll_payments", () =>
         session.role === "capster"
           ? Promise.resolve([])
           : effectiveBranch === "all"
           ? sql`SELECT period_ym, base_pay_net, paid_at FROM payroll_payments`
           : sql`SELECT period_ym, base_pay_net, paid_at FROM payroll_payments WHERE branch_id = ${effectiveBranch}`
       ),
-      safeQuery(() =>
+      safeQuery("studio_settings", () =>
         sql`SELECT attendance_start_time, attendance_end_time FROM studio_settings WHERE id = 'default' LIMIT 1`
       ),
     ]);

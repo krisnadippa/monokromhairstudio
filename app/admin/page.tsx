@@ -5508,14 +5508,24 @@ export default function AdminDashboardPage() {
                     ))}
                   </div>
 
-                  {paymentMethod === "Split" && finalTotalCart > 0 && (
-                    <div className="mb-4 p-3 bg-zinc-50 border border-zinc-200 rounded-xl space-y-2.5 text-xs">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-700 block">
-                        Rincian Split Payment (Total: Rp {finalTotalCart.toLocaleString("id-ID")})
-                      </span>
-                      <div className="grid grid-cols-2 gap-2">
+                  {paymentMethod === "Split" && finalTotalCart > 0 && (() => {
+                    const effectiveSplit1 = Math.max(0, Math.min(finalTotalCart, splitAmount1));
+                    const effectiveSplit2 = Math.max(0, finalTotalCart - effectiveSplit1);
+                    const isSplitValid = effectiveSplit1 > 0 && effectiveSplit2 > 0 && splitMethod1 !== splitMethod2;
+                    return (
+                    <div className="mb-4 p-3.5 bg-blue-50/50 border border-blue-200 rounded-xl space-y-3 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-800">
+                          Rincian Split Payment
+                        </span>
+                        <span className="text-[11px] font-mono font-bold text-blue-700">
+                          Tagihan: Rp {finalTotalCart.toLocaleString("id-ID")}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2.5">
                         <div>
-                          <label className="block text-[10px] font-bold text-neutral-500 mb-1">Metode 1</label>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">Metode 1</label>
                           <select
                             value={splitMethod1}
                             onChange={(e) => {
@@ -5526,7 +5536,7 @@ export default function AdminDashboardPage() {
                                 setSplitMethod2(fallback);
                               }
                             }}
-                            className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-xl bg-white font-bold text-xs"
+                            className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-semibold text-xs text-slate-900 focus:outline-none focus:border-blue-600"
                           >
                             <option value="QRIS">QRIS</option>
                             <option value="Tunai">Tunai</option>
@@ -5534,23 +5544,24 @@ export default function AdminDashboardPage() {
                           </select>
                         </div>
                         <div>
-                          <label className="block text-[10px] font-bold text-neutral-500 mb-1">Nominal 1 (Rp)</label>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">Nominal 1 (Rp)</label>
                           <input
                             type="text"
                             inputMode="numeric"
-                            value={formatRibuan(splitAmount1)}
+                            value={formatRibuan(effectiveSplit1)}
                             onChange={(e) => {
                               const val = Math.min(finalTotalCart, parseRibuan(e.target.value));
                               setSplitAmount1(val);
                             }}
-                            placeholder="150.000"
-                            className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-xl bg-white font-bold text-xs text-right"
+                            placeholder="30.000"
+                            className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-mono font-bold text-sm text-right text-slate-900 focus:outline-none focus:border-blue-600"
                           />
                         </div>
                       </div>
-                      <div className="grid grid-cols-2 gap-2">
+
+                      <div className="grid grid-cols-2 gap-2.5">
                         <div>
-                          <label className="block text-[10px] font-bold text-neutral-500 mb-1">Metode 2 (Sisa)</label>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">Metode 2 (Sisa Otomatis)</label>
                           <select
                             value={splitMethod2}
                             onChange={(e) => {
@@ -5561,7 +5572,7 @@ export default function AdminDashboardPage() {
                                 setSplitMethod1(fallback);
                               }
                             }}
-                            className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-xl bg-white font-bold text-xs"
+                            className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-semibold text-xs text-slate-900 focus:outline-none focus:border-blue-600"
                           >
                             <option value="QRIS">QRIS</option>
                             <option value="Tunai">Tunai</option>
@@ -5569,14 +5580,34 @@ export default function AdminDashboardPage() {
                           </select>
                         </div>
                         <div>
-                          <label className="block text-[10px] font-bold text-neutral-500 mb-1">Nominal 2 (Rp)</label>
-                          <div className="w-full px-2.5 py-1.5 border-2 border-neutral-300 rounded-xl bg-neutral-100 font-bold text-xs text-right text-neutral-800">
-                            Rp {Math.max(0, finalTotalCart - splitAmount1).toLocaleString("id-ID")}
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">Nominal 2 (Rp)</label>
+                          <div className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-100 font-mono font-bold text-sm text-right text-slate-900">
+                            Rp {effectiveSplit2.toLocaleString("id-ID")}
                           </div>
                         </div>
                       </div>
+
+                      <div className={`p-2.5 rounded-xl border text-[11px] flex flex-wrap items-center justify-between gap-1 ${
+                        isSplitValid
+                          ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                          : "bg-rose-50 border-rose-200 text-rose-700"
+                      }`}>
+                        {isSplitValid ? (
+                          <>
+                            <span className="font-medium">
+                              {splitMethod1} <strong>Rp {effectiveSplit1.toLocaleString("id-ID")}</strong> + {splitMethod2} <strong>Rp {effectiveSplit2.toLocaleString("id-ID")}</strong>
+                            </span>
+                            <span className="font-bold">Total Pas ✓</span>
+                          </>
+                        ) : (
+                          <span className="font-semibold">
+                            Isi Nominal 1 antara Rp 1 s/d Rp {Math.max(0, finalTotalCart - 1).toLocaleString("id-ID")} agar kedua metode terisi.
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  )}
+                    );
+                  })()}
 
                   <button
                     type="button"

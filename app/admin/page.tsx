@@ -284,7 +284,7 @@ export default function AdminDashboardPage() {
   const [posCatalogTab, setPosCatalogTab] = useState<"all" | "service" | "addon" | "product">("all");
   const [isKasbonFormOpen, setIsKasbonFormOpen] = useState(false);
   const [isPayrollPickerOpen, setIsPayrollPickerOpen] = useState(false);
-  const [packageBranchFilter, setPackageBranchFilter] = useState<"all_items" | "all" | "cabang1" | "cabang2">("all_items");
+  const [packageBranchFilter, setPackageBranchFilter] = useState<"all" | "cabang1" | "cabang2">("all");
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const toggleCategory = (cat: string) => {
     setCollapsedCategories((prev) => ({ ...prev, [cat]: !prev[cat] }));
@@ -9229,12 +9229,7 @@ export default function AdminDashboardPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    if (
-                      !isAddPackageOpen &&
-                      (packageBranchFilter === "cabang1" ||
-                        packageBranchFilter === "cabang2" ||
-                        packageBranchFilter === "all")
-                    ) {
+                    if (!isAddPackageOpen) {
                       setNewPackageForm((prev) => ({
                         ...prev,
                         branchId: packageBranchFilter,
@@ -9255,21 +9250,20 @@ export default function AdminDashboardPage() {
                     Filter Cabang:
                   </span>
                   {[
-                    { id: "all_items" as const, label: "Semua", count: packageList.length },
-                    {
-                      id: "all" as const,
-                      label: "Semua Cabang",
-                      count: packageList.filter((p) => !p.branchId || p.branchId === "all").length,
-                    },
+                    { id: "all" as const, label: "Semua Cabang", count: packageList.length },
                     {
                       id: "cabang1" as const,
                       label: "Studio 1 (Syeh Quro)",
-                      count: packageList.filter((p) => p.branchId === "cabang1").length,
+                      count: packageList.filter(
+                        (p) => !p.branchId || p.branchId === "all" || p.branchId === "cabang1"
+                      ).length,
                     },
                     {
                       id: "cabang2" as const,
                       label: "Studio 2 (Telukjambe)",
-                      count: packageList.filter((p) => p.branchId === "cabang2").length,
+                      count: packageList.filter(
+                        (p) => !p.branchId || p.branchId === "all" || p.branchId === "cabang2"
+                      ).length,
                     },
                   ].map((tab) => {
                     const active = packageBranchFilter === tab.id;
@@ -9412,8 +9406,8 @@ export default function AdminDashboardPage() {
                       {(() => {
                         const filteredPackages = packageList.filter((pkg) => {
                           const b = pkg.branchId || "all";
-                          if (packageBranchFilter === "all_items") return true;
-                          return b === packageBranchFilter;
+                          if (packageBranchFilter === "all") return true;
+                          return b === "all" || b === packageBranchFilter;
                         });
                         if (filteredPackages.length === 0) {
                           return (

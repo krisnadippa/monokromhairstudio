@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getServerSession } from "@/lib/auth";
+import { splitAllPackagesToBranches } from "@/lib/packages";
 
 export async function GET(req: Request) {
   const session = await getServerSession();
@@ -35,7 +36,7 @@ export async function GET(req: Request) {
       trxRowsRaw,
       stockRows,
       promoRows,
-      packageRows,
+      packageRowsRaw,
       attendanceRows,
       kasbonRows,
       reviewRows,
@@ -147,6 +148,14 @@ export async function GET(req: Request) {
           : sql`SELECT id, capster_id, capster_name, branch_id, period_ym, base_pay_net, commission_total, total_paid, paid_by, paid_at FROM payroll_payments WHERE capster_id = ${session.capsterId || session.id} ORDER BY paid_at DESC LIMIT 100`
       ),
     ]);
+
+    let packageRows = packageRowsRaw;
+    if (packageRows.length > 0 && packageRows.every((p) => !p.branch_id || p.branch_id === "all")) {
+      const migrated = await splitAllPackagesToBranches(sql);
+      if (migrated) {
+        packageRows = await safeQuery("packages_migrated", () => sql`SELECT * FROM packages ORDER BY created_at DESC`);
+      }
+    }
 
     const attendanceStartTime = String(settingsRows[0]?.attendance_start_time || "10:00");
     const attendanceEndTime = String(settingsRows[0]?.attendance_end_time || "21:00");

@@ -2,11 +2,16 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getServerSession } from "@/lib/auth";
 import { readJsonWithLimit, verifyCsrfOrigin } from "@/lib/security";
+import { splitAllPackagesToBranches } from "@/lib/packages";
 
 export async function GET() {
   try {
     const sql = getDb();
-    const rows = await sql`SELECT * FROM packages ORDER BY created_at DESC`;
+    let rows = await sql`SELECT * FROM packages ORDER BY created_at DESC`;
+    if (rows.length > 0 && rows.every((pkg) => !pkg.branch_id || pkg.branch_id === "all")) {
+      await splitAllPackagesToBranches(sql);
+      rows = await sql`SELECT * FROM packages ORDER BY created_at DESC`;
+    }
     return NextResponse.json({
       ok: true,
       packages: rows.map((pkg) => ({

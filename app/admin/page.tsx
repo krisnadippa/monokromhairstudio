@@ -7616,14 +7616,14 @@ export default function AdminDashboardPage() {
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                 {/* Left Column (8 cols): 3 Grouped White Cards */}
                 <div className="lg:col-span-8 space-y-5">
-                  {/* Card 1: Jam Operasional & Libur */}
+                  {/* Card 1: Jam Operasional Studio */}
                   <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-sm space-y-5">
                     <div className="border-b border-slate-100 pb-3">
                       <h4 className="text-sm font-bold text-slate-900">
-                        Jam Operasional &amp; Hari Libur Studio
+                        Jam Operasional Studio
                       </h4>
                       <p className="text-[11px] text-slate-500 mt-0.5">
-                        Menentukan batas keterlambatan absen, lembur POS, dan tanggal tutup barbershop.
+                        Menentukan batas keterlambatan absen masuk dan perhitungan komisi lembur di POS.
                       </p>
                     </div>
 
@@ -7664,59 +7664,87 @@ export default function AdminDashboardPage() {
                         </p>
                       </div>
                     </div>
+                  </div>
 
-                    <div className="pt-3 border-t border-slate-100 space-y-3">
+                  {/* Card 2: Jadwal Tutup / Libur Barbershop (Terpisah & Rapi) */}
+                  <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-sm space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
                       <div>
-                        <label className="block text-xs font-semibold text-slate-700">
+                        <h4 className="text-sm font-bold text-slate-900">
                           Jadwal Tutup / Libur Barbershop
-                        </label>
+                        </h4>
                         <p className="text-[11px] text-slate-500 mt-0.5">
                           Pada tanggal libur, customer tidak bisa booking dan capster tidak terkena potongan libur.
                         </p>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <input
-                          type="date"
-                          value={newClosedDateInput}
-                          onChange={(e) => setNewClosedDateInput(e.target.value)}
-                          className="px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-semibold text-slate-900 focus:outline-none focus:border-blue-600"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!newClosedDateInput) return;
-                            setStudioSettings((prev) => ({
-                              ...prev,
-                              closedDates: Array.from(new Set([...(prev.closedDates || []), newClosedDateInput])).sort(),
-                            }));
-                            setNewClosedDateInput("");
-                          }}
-                          className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold cursor-pointer transition-colors"
-                        >
-                          + Tambah Tanggal
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const todayYmd = getWibYmdOffset(0);
-                            setStudioSettings((prev) => ({
-                              ...prev,
-                              closedDates: Array.from(new Set([...(prev.closedDates || []), todayYmd])).sort(),
-                            }));
-                          }}
-                          className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold cursor-pointer transition-colors"
-                        >
-                          Tutup Hari Ini
-                        </button>
-                      </div>
-                      {(studioSettings.closedDates || []).length > 0 ? (
-                        <div className="flex flex-wrap gap-2 pt-1">
-                          {(studioSettings.closedDates || []).map((dStr) => (
-                            <span
+                      <span className="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-700 text-[11px] font-semibold self-start sm:self-auto">
+                        {(studioSettings.closedDates || []).length} Tanggal Tutup
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="date"
+                        value={newClosedDateInput}
+                        onChange={(e) => setNewClosedDateInput(e.target.value)}
+                        className="px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-semibold text-slate-900 focus:outline-none focus:border-blue-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!newClosedDateInput) return;
+                          setStudioSettings((prev) => ({
+                            ...prev,
+                            closedDates: Array.from(new Set([...(prev.closedDates || []), newClosedDateInput])).sort(),
+                          }));
+                          setNewClosedDateInput("");
+                        }}
+                        className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold cursor-pointer transition-colors"
+                      >
+                        + Tambah Tanggal
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const todayYmd = getWibYmdOffset(0);
+                          setStudioSettings((prev) => ({
+                            ...prev,
+                            closedDates: Array.from(new Set([...(prev.closedDates || []), todayYmd])).sort(),
+                          }));
+                        }}
+                        className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold cursor-pointer transition-colors"
+                      >
+                        Tutup Hari Ini
+                      </button>
+                    </div>
+
+                    {(studioSettings.closedDates || []).length > 0 ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 pt-1">
+                        {(studioSettings.closedDates || []).map((dStr) => {
+                          const [cy, cm, cd] = dStr.split("-").map(Number);
+                          const formattedDate =
+                            cy && cm && cd
+                              ? new Date(Date.UTC(cy, cm - 1, cd, 12, 0, 0)).toLocaleDateString("id-ID", {
+                                  weekday: "short",
+                                  day: "numeric",
+                                  month: "short",
+                                  year: "numeric",
+                                  timeZone: "UTC",
+                                })
+                              : dStr;
+                          return (
+                            <div
                               key={dStr}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-xs font-mono font-semibold"
+                              className="p-3 rounded-xl bg-rose-50/70 border border-rose-200 flex items-center justify-between gap-2"
                             >
-                              {dStr}
+                              <div className="min-w-0">
+                                <span className="text-xs font-bold text-slate-900 block truncate">
+                                  {formattedDate}
+                                </span>
+                                <span className="text-[10px] font-mono text-rose-700 block">
+                                  {dStr} • Tutup
+                                </span>
+                              </div>
                               <button
                                 type="button"
                                 onClick={() =>
@@ -7726,19 +7754,19 @@ export default function AdminDashboardPage() {
                                   }))
                                 }
                                 title="Hapus tanggal libur"
-                                className="text-rose-600 hover:text-rose-900 font-bold cursor-pointer"
+                                className="w-7 h-7 rounded-lg bg-white hover:bg-rose-100 text-rose-600 border border-rose-200 font-bold text-sm flex items-center justify-center flex-shrink-0 cursor-pointer transition-colors"
                               >
                                 ×
                               </button>
-                            </span>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="text-[11px] text-slate-400 italic">
-                          Belum ada tanggal tutup/libur yang dijadwalkan.
-                        </p>
-                      )}
-                    </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="p-4 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-center text-[11px] text-slate-400">
+                        Belum ada tanggal tutup/libur yang dijadwalkan.
+                      </div>
+                    )}
                   </div>
 
                   {/* Card 2: Aturan SDM, Absensi & Kasbon */}

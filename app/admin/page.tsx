@@ -10089,6 +10089,107 @@ export default function AdminDashboardPage() {
 
               {user.role === "super_admin" && (
                 <div>
+                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    Pilih Cabang Studio *
+                  </label>
+                  <select
+                    value={newBookingForm.branchId}
+                    onChange={(e) =>
+                      setNewBookingForm({
+                        ...newBookingForm,
+                        branchId: e.target.value as "cabang1" | "cabang2",
+                      })
+                    }
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                  >
+                    <option value="cabang1">Studio 1 — Syeh Quro</option>
+                    <option value="cabang2">Studio 2 — Telukjambe</option>
+                  </select>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    Layanan Potong / Treatment *
+                  </label>
+                  <select
+                    value={newBookingForm.serviceName}
+                    onChange={(e) =>
+                      setNewBookingForm({ ...newBookingForm, serviceName: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                  >
+                    <option value="Signature Haircut & Style">Signature Haircut & Style (Rp 70k)</option>
+                    <option value="The Monokrom Full Treatment">The Monokrom Full Treatment (Rp 110k)</option>
+                    <option value="Beard Sculpting & Trim">Beard Sculpting & Trim (Rp 45k)</option>
+                    <option value="Editorial Hair Coloring">Editorial Hair Coloring (Rp 180k)</option>
+                    <option value="Hair Spa & Scalp Detox">Hair Spa & Scalp Detox (Rp 65k)</option>
+                    <option value="Junior Haircut (Kids)">Junior Haircut (Kids) (Rp 50k)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    Pilih Capster / Stylist *
+                  </label>
+                  <select
+                    value={newBookingForm.capsterName}
+                    onChange={(e) =>
+                      setNewBookingForm({ ...newBookingForm, capsterName: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                  >
+                    {registeredCapsters
+                      .filter((c) =>
+                        user.role === "capster"
+                          ? c.branchId === user.branch
+                          : c.branchId === newBookingForm.branchId
+                      )
+                      .map((c) => (
+                        <option key={c.id} value={c.name}>
+                          {c.name} ({c.role})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    Tanggal Booking *
+                  </label>
+                  <input
+                    type="text"
+                    value={newBookingForm.bookingDate}
+                    onChange={(e) =>
+                      setNewBookingForm({ ...newBookingForm, bookingDate: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                    Jam Sesi *
+                  </label>
+                  <select
+                    value={newBookingForm.bookingTime}
+                    onChange={(e) =>
+                      setNewBookingForm({ ...newBookingForm, bookingTime: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
+                  >
+                    {[
+                      "10:00 WIB",
+                      "10:30 WIB",
+                      "11:00 WIB",
+                      "11:30 WIB",
+                      "12:00 WIB",
+                      "12:30 WIB",
+                      "13:00 WIB",
+                      "13:30 WIB",
                       "14:00 WIB",
                       "14:30 WIB",
                       "15:00 WIB",

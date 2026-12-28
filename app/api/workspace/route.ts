@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getServerSession } from "@/lib/auth";
-import { splitAllPackagesToBranches } from "@/lib/packages";
+import { splitAllPackagesToBranches, sortPackagesList } from "@/lib/packages";
 
 export async function GET(req: Request) {
   const session = await getServerSession();
@@ -347,14 +347,16 @@ export async function GET(req: Request) {
         usedCount: Number(p.used_count),
         validUntil: p.valid_until,
       })),
-      packages: packageRows.map((pkg) => ({
-        id: pkg.id,
-        name: pkg.name,
-        desc: pkg.description || "",
-        duration: pkg.duration,
-        price: Number(pkg.price),
-        branchId: String(pkg.branch_id || "all"),
-      })),
+      packages: sortPackagesList(
+        packageRows.map((pkg) => ({
+          id: pkg.id,
+          name: pkg.name,
+          desc: pkg.description || "",
+          duration: pkg.duration,
+          price: Number(pkg.price),
+          branchId: String(pkg.branch_id || "all"),
+        }))
+      ),
       attendance: attendanceRows.map((a) => ({
         id: a.id,
         capsterId: a.capster_id,

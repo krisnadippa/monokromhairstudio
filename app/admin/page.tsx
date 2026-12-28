@@ -11,6 +11,7 @@ import {
   reportClientDiagnostic,
   sendHeartbeatPing,
 } from "@/lib/diagnostics";
+import { isColoringPackage, sortPackagesList } from "@/lib/packages";
 
 // Types
 export type Role = "super_admin" | "branch_admin" | "capster";
@@ -281,7 +282,7 @@ export default function AdminDashboardPage() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [bookingViewMode, setBookingViewMode] = useState<"list" | "slots">("list");
-  const [posCatalogTab, setPosCatalogTab] = useState<"all" | "service" | "addon" | "product">("all");
+  const [posCatalogTab, setPosCatalogTab] = useState<"all" | "service" | "coloring" | "addon" | "product">("all");
   const [isKasbonFormOpen, setIsKasbonFormOpen] = useState(false);
   const [isPayrollPickerOpen, setIsPayrollPickerOpen] = useState(false);
   const [packageBranchFilter, setPackageBranchFilter] = useState<"all" | "cabang1" | "cabang2">("all");
@@ -4951,7 +4952,8 @@ export default function AdminDashboardPage() {
                   {(
                     [
                       { id: "all", label: "Semua" },
-                      { id: "service", label: "Layanan" },
+                      { id: "service", label: "Potong & Perawatan" },
+                      { id: "coloring", label: "Coloring & Bleaching" },
                       { id: "addon", label: "Add-On" },
                       { id: "product", label: "Produk Retail" },
                     ] as const
@@ -4990,13 +4992,15 @@ export default function AdminDashboardPage() {
                         Belum ada paket layanan. Tambahkan paket di menu Manajemen Paket agar tampil di POS.
                       </div>
                     ) : (
-                      packageList
-                        .filter(
+                      sortPackagesList(
+                        packageList.filter(
                           (srv) =>
                             !String(srv.id || "").startsWith("ADD-") &&
                             String(srv.duration || "").toLowerCase() !== "add-on" &&
+                            !isColoringPackage(srv.name) &&
                             ((srv.branchId || "all") === "all" || srv.branchId === activePosBranch)
                         )
+                      )
                         .map((srv) => {
                           const selectedQty = cart.filter((c) => c.id === srv.id).length;
                           const isSelected = selectedQty > 0;
@@ -5042,6 +5046,84 @@ export default function AdminDashboardPage() {
                     )}
                   </div>
                 </div>
+                )}
+
+                {/* Coloring & Bleaching Section */}
+                {(posCatalogTab === "all" || posCatalogTab === "coloring") &&
+                  packageList.some(
+                    (srv) =>
+                      !String(srv.id || "").startsWith("ADD-") &&
+                      String(srv.duration || "").toLowerCase() !== "add-on" &&
+                      isColoringPackage(srv.name) &&
+                      ((srv.branchId || "all") === "all" || srv.branchId === activePosBranch)
+                  ) && (
+                  <div className="bg-white p-5 sm:p-6 rounded-2xl border border-zinc-200/80 shadow-sm">
+                    <div className="flex items-center justify-between mb-4">
+                      <div>
+                        <h3 className="font-serif text-base font-bold text-neutral-900">
+                          Katalog Coloring &amp; Bleaching
+                        </h3>
+                        <p className="text-[11px] text-neutral-500">
+                          Layanan pewarnaan rambut, highlight, dan bleaching.
+                        </p>
+                      </div>
+                      <span className="px-2.5 py-0.5 bg-blue-50 text-blue-700 border border-blue-200 rounded-xl text-[10px] font-bold uppercase tracking-wider">
+                        Coloring
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+                      {sortPackagesList(
+                        packageList.filter(
+                          (srv) =>
+                            !String(srv.id || "").startsWith("ADD-") &&
+                            String(srv.duration || "").toLowerCase() !== "add-on" &&
+                            isColoringPackage(srv.name) &&
+                            ((srv.branchId || "all") === "all" || srv.branchId === activePosBranch)
+                        )
+                      ).map((srv) => {
+                        const selectedQty = cart.filter((c) => c.id === srv.id).length;
+                        const isSelected = selectedQty > 0;
+                        return (
+                          <button
+                            key={srv.id}
+                            type="button"
+                            onClick={() =>
+                              addToCart({
+                                id: srv.id,
+                                name: srv.name,
+                                price: srv.price,
+                                type: "service",
+                              })
+                            }
+                            className={`p-3.5 rounded-xl text-left transition-all cursor-pointer flex flex-col justify-between group ${
+                              isSelected
+                                ? "border-2 border-blue-600 bg-blue-50/70 shadow-sm"
+                                : "border border-zinc-200 hover:border-blue-400 hover:bg-slate-50"
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <span className={`text-sm font-bold ${isSelected ? "text-blue-900" : "text-slate-900"}`}>
+                                {srv.name}
+                              </span>
+                              {isSelected && (
+                                <span className="px-2 py-0.5 bg-blue-600 text-white rounded-lg text-[10px] font-bold flex-shrink-0">
+                                  {selectedQty}x
+                                </span>
+                              )}
+                            </div>
+                            <div className={`mt-3 flex items-center justify-between pt-2 border-t ${isSelected ? "border-blue-200/70" : "border-neutral-100"}`}>
+                              <span className={`text-xs font-bold ${isSelected ? "text-blue-800" : "text-neutral-900"}`}>
+                                Rp {srv.price.toLocaleString("id-ID")}
+                              </span>
+                              <span className={`text-[11px] font-bold uppercase tracking-wider ${isSelected ? "text-blue-600" : "text-slate-600 underline"}`}>
+                                {isSelected ? "+ Tambah Lagi" : "+ Tambah"}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 )}
 
                 {/* Add-On Services Section (Khusus Layanan Starts From) */}
@@ -7073,6 +7155,7 @@ export default function AdminDashboardPage() {
                                       basePayPerDay: row.baseDaily,
                                       basePayTotal: row.totalBasePay,
                                       basePayNet: row.basePayNet,
+                                      takeHomePay: row.takeHomePay,
                                       excessLeaveDays: row.excessLeaveDays,
                                       absenceDeduction: row.absenceDeduction,
                                       monthlyLeaveLimit: row.effectiveLeaveLimit,
@@ -7388,6 +7471,8 @@ export default function AdminDashboardPage() {
                                     attendanceDays: row.daysPresent,
                                     basePayPerDay: row.baseDaily,
                                     basePayTotal: row.totalBasePay,
+                                    basePayNet: row.basePayNet,
+                                    takeHomePay: row.takeHomePay,
                                     serviceCount: 0,
                                     serviceOmset: 0,
                                     serviceCommission: row.serviceComm,
@@ -9404,13 +9489,13 @@ export default function AdminDashboardPage() {
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-neutral-700">
                       {(() => {
-                        const filteredPackages = packageList
-                          .filter((pkg) => {
+                        const filteredPackages = sortPackagesList(
+                          packageList.filter((pkg) => {
                             const b = pkg.branchId || "all";
                             if (packageBranchFilter === "all") return true;
                             return b === "all" || b === packageBranchFilter;
                           })
-                          .sort((a, b) => a.price - b.price || String(a.id).localeCompare(String(b.id)));
+                        );
                         if (filteredPackages.length === 0) {
                           return (
                             <tr>
@@ -10004,107 +10089,6 @@ export default function AdminDashboardPage() {
 
               {user.role === "super_admin" && (
                 <div>
-                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
-                    Pilih Cabang Studio *
-                  </label>
-                  <select
-                    value={newBookingForm.branchId}
-                    onChange={(e) =>
-                      setNewBookingForm({
-                        ...newBookingForm,
-                        branchId: e.target.value as "cabang1" | "cabang2",
-                      })
-                    }
-                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
-                  >
-                    <option value="cabang1">Studio 1 — Syeh Quro</option>
-                    <option value="cabang2">Studio 2 — Telukjambe</option>
-                  </select>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
-                    Layanan Potong / Treatment *
-                  </label>
-                  <select
-                    value={newBookingForm.serviceName}
-                    onChange={(e) =>
-                      setNewBookingForm({ ...newBookingForm, serviceName: e.target.value })
-                    }
-                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
-                  >
-                    <option value="Signature Haircut & Style">Signature Haircut & Style (Rp 70k)</option>
-                    <option value="The Monokrom Full Treatment">The Monokrom Full Treatment (Rp 110k)</option>
-                    <option value="Beard Sculpting & Trim">Beard Sculpting & Trim (Rp 45k)</option>
-                    <option value="Editorial Hair Coloring">Editorial Hair Coloring (Rp 180k)</option>
-                    <option value="Hair Spa & Scalp Detox">Hair Spa & Scalp Detox (Rp 65k)</option>
-                    <option value="Junior Haircut (Kids)">Junior Haircut (Kids) (Rp 50k)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
-                    Pilih Capster / Stylist *
-                  </label>
-                  <select
-                    value={newBookingForm.capsterName}
-                    onChange={(e) =>
-                      setNewBookingForm({ ...newBookingForm, capsterName: e.target.value })
-                    }
-                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
-                  >
-                    {registeredCapsters
-                      .filter((c) =>
-                        user.role === "capster"
-                          ? c.branchId === user.branch
-                          : c.branchId === newBookingForm.branchId
-                      )
-                      .map((c) => (
-                        <option key={c.id} value={c.name}>
-                          {c.name} ({c.role})
-                        </option>
-                      ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
-                    Tanggal Booking *
-                  </label>
-                  <input
-                    type="text"
-                    value={newBookingForm.bookingDate}
-                    onChange={(e) =>
-                      setNewBookingForm({ ...newBookingForm, bookingDate: e.target.value })
-                    }
-                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
-                    Jam Sesi *
-                  </label>
-                  <select
-                    value={newBookingForm.bookingTime}
-                    onChange={(e) =>
-                      setNewBookingForm({ ...newBookingForm, bookingTime: e.target.value })
-                    }
-                    className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900 bg-white"
-                  >
-                    {[
-                      "10:00 WIB",
-                      "10:30 WIB",
-                      "11:00 WIB",
-                      "11:30 WIB",
-                      "12:00 WIB",
-                      "12:30 WIB",
-                      "13:00 WIB",
-                      "13:30 WIB",
                       "14:00 WIB",
                       "14:30 WIB",
                       "15:00 WIB",
@@ -10427,11 +10411,20 @@ export default function AdminDashboardPage() {
               <span className="text-sm font-bold text-slate-900">TAKE HOME PAY (GAJI BERSIH)</span>
               <span className="text-xl font-bold font-mono text-blue-600">
                 Rp{" "}
-                {Math.max(
-                  0,
-                  (selectedPayrollSlip.basePayNet ?? selectedPayrollSlip.basePayTotal) +
-                    selectedPayrollSlip.totalCommission -
-                    (selectedPayrollSlip.kasbonDeduction || 0)
+                {(
+                  selectedPayrollSlip.takeHomePay ??
+                  Math.max(
+                    0,
+                    (selectedPayrollSlip.basePayNet ??
+                      Math.max(
+                        0,
+                        selectedPayrollSlip.basePayTotal -
+                          (selectedPayrollSlip.absenceDeduction || 0) -
+                          (selectedPayrollSlip.lateDeduction || 0)
+                      )) +
+                      selectedPayrollSlip.totalCommission -
+                      (selectedPayrollSlip.kasbonDeduction || 0)
+                  )
                 ).toLocaleString("id-ID")}
               </span>
             </div>

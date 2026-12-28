@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { getServerSession } from "@/lib/auth";
 import { readJsonWithLimit, verifyCsrfOrigin } from "@/lib/security";
-import { splitAllPackagesToBranches } from "@/lib/packages";
+import { splitAllPackagesToBranches, sortPackagesList } from "@/lib/packages";
 
 export async function GET() {
   try {
@@ -14,14 +14,16 @@ export async function GET() {
     }
     return NextResponse.json({
       ok: true,
-      packages: rows.map((pkg) => ({
-        id: pkg.id,
-        name: pkg.name,
-        desc: pkg.description || "",
-        duration: pkg.duration,
-        price: Number(pkg.price),
-        branchId: String(pkg.branch_id || "all"),
-      })),
+      packages: sortPackagesList(
+        rows.map((pkg) => ({
+          id: pkg.id,
+          name: pkg.name,
+          desc: pkg.description || "",
+          duration: pkg.duration,
+          price: Number(pkg.price),
+          branchId: String(pkg.branch_id || "all"),
+        }))
+      ),
     });
   } catch (err) {
     console.error("GET /api/packages error:", err);

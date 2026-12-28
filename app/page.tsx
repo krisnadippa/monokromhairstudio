@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import gsap from "gsap";
 import SmoothBrandTitle from "@/components/SmoothBrandTitle";
+import { isColoringPackage, sortPackagesList } from "@/lib/packages";
 
 const TOP_GALLERY = [
   { id: 1, src: "/images/gmb1.png", alt: "Monokrom Hair Studio Editorial 1", mobile: true },
@@ -332,6 +333,7 @@ export default function LandingPage() {
     { id: "ADD-04", name: "Add On Cornrow", desc: "Tambahan biaya kepang cornrow (sesuai pola/panjang).", duration: "Add-On", price: "Rp 50.000" },
   ]);
   const [selectedAddons, setSelectedAddons] = useState<string[]>([]);
+  const [landingCatalogTab, setLandingCatalogTab] = useState<"all" | "service" | "coloring">("all");
 
   interface RegisteredCapster {
     id: string;
@@ -1349,17 +1351,57 @@ export default function LandingPage() {
 
                 {/* STEP 2: Pilih Layanan */}
                 <div className="bg-white p-6 sm:p-8 border-2 border-neutral-950 rounded-xl shadow-[4px_4px_0px_#0a0a0a]">
-                  <div className="flex items-center gap-3 mb-6">
-                    <span className="w-7 h-7 rounded-xl bg-neutral-950 text-white text-xs flex items-center justify-center font-bold border-2 border-neutral-950 shadow-[2px_2px_0px_#525252]">
-                      2
-                    </span>
-                    <h3 className="font-serif text-lg sm:text-xl uppercase tracking-wider text-neutral-900">
-                      PILIH LAYANAN STYLING
-                    </h3>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+                    <div className="flex items-center gap-3">
+                      <span className="w-7 h-7 rounded-xl bg-neutral-950 text-white text-xs flex items-center justify-center font-bold border-2 border-neutral-950 shadow-[2px_2px_0px_#525252]">
+                        2
+                      </span>
+                      <h3 className="font-serif text-lg sm:text-xl uppercase tracking-wider text-neutral-900">
+                        PILIH LAYANAN STYLING
+                      </h3>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          { id: "all", label: "Semua" },
+                          { id: "service", label: "Potong & Perawatan" },
+                          { id: "coloring", label: "Coloring & Bleaching" },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setLandingCatalogTab(tab.id)}
+                          className={`px-3 py-1.5 rounded-xl text-[11px] font-bold uppercase tracking-wider border transition-all cursor-pointer ${
+                            landingCatalogTab === tab.id
+                              ? "bg-neutral-950 text-white border-neutral-950 shadow-[2px_2px_0px_#525252]"
+                              : "bg-white text-neutral-600 border-neutral-300 hover:border-neutral-900 hover:text-neutral-900"
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                    {servicesList.map((srv) => {
+                  {(() => {
+                    const sortedForBranch = sortPackagesList(
+                      servicesList
+                        .filter((srv) => (srv.branchId || "all") === "all" || srv.branchId === selectedBranch)
+                        .map((srv) => ({
+                          id: srv.id,
+                          name: srv.name,
+                          desc: srv.desc,
+                          duration: srv.duration,
+                          displayPrice: srv.price,
+                          price: Number(String(srv.price).replace(/\D/g, "")) || 0,
+                        }))
+                    );
+                    const regularServices = sortedForBranch.filter((srv) => !isColoringPackage(srv.name));
+                    const coloringServices = sortedForBranch.filter((srv) => isColoringPackage(srv.name));
+
+                    const renderServiceCard = (srv: (typeof sortedForBranch)[number]) => {
                       const isSelected = selectedService === srv.id;
                       return (
                         <div
@@ -1397,7 +1439,7 @@ export default function LandingPage() {
                           </div>
                           <div className="mt-4 pt-2.5 border-t border-neutral-200/40 flex items-center justify-between">
                             <span className="font-serif text-xs sm:text-sm font-bold tracking-wider">
-                              {srv.price}
+                              {srv.displayPrice}
                             </span>
                             <span className="text-[10px] uppercase tracking-widest font-medium">
                               {isSelected ? "TERPILIH " : "PILIH +"}
@@ -1405,8 +1447,45 @@ export default function LandingPage() {
                           </div>
                         </div>
                       );
-                    })}
-                  </div>
+                    };
+
+                    return (
+                      <div className="space-y-6">
+                        {(landingCatalogTab === "all" || landingCatalogTab === "service") && (
+                          <div>
+                            <div className="flex items-center justify-between mb-3">
+                              <span className="text-[11px] font-extrabold uppercase tracking-widest text-neutral-700">
+                                Potong &amp; Perawatan
+                              </span>
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-neutral-100 text-neutral-600 border border-neutral-200">
+                                {regularServices.length} Layanan
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                              {regularServices.map(renderServiceCard)}
+                            </div>
+                          </div>
+                        )}
+
+                        {(landingCatalogTab === "all" || landingCatalogTab === "coloring") &&
+                          coloringServices.length > 0 && (
+                            <div className="pt-2 border-t border-neutral-200">
+                              <div className="flex items-center justify-between mb-3">
+                                <span className="text-[11px] font-extrabold uppercase tracking-widest text-neutral-700">
+                                  Coloring &amp; Bleaching
+                                </span>
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-neutral-950 text-white">
+                                  {coloringServices.length} Layanan
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                {coloringServices.map(renderServiceCard)}
+                              </div>
+                            </div>
+                          )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* STEP 3: Pilih Tanggal & Jam */}

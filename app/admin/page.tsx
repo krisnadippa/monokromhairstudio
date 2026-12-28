@@ -376,6 +376,7 @@ export default function AdminDashboardPage() {
   const [hasMoreTransactions, setHasMoreTransactions] = useState(false);
   const [nextTransactionsCursor, setNextTransactionsCursor] = useState<{ createdAtIso: string; id: string } | null>(null);
   const [isLoadingMoreTrx, setIsLoadingMoreTrx] = useState(false);
+  const [isFinanceLoading, setIsFinanceLoading] = useState(false);
   const [serverFinanceSummary, setServerFinanceSummary] = useState<{
     income: number;
     commission: number;
@@ -2788,11 +2789,7 @@ export default function AdminDashboardPage() {
 
   const getWeekBounds = (ymd: string) => {
     const [y, m, d] = ymd.split("-").map(Number);
-    const ref = new Date(y, (m || 1) - 1, d || 1);
-    const dayOfWeek = ref.getDay(); // 0=Sun..6=Sat
-    const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-    const monday = new Date(ref);
-    monday.setDate(ref.getDate() + diffToMonday);
+    const monday = new Date(y, (m || 1) - 1, d || 1);
     monday.setHours(0, 0, 0, 0);
     const sunday = new Date(monday);
     sunday.setDate(monday.getDate() + 6);
@@ -2962,6 +2959,7 @@ export default function AdminDashboardPage() {
   useEffect(() => {
     if (!isAuthChecked) return;
     let active = true;
+    setIsFinanceLoading(true);
     const qs = new URLSearchParams({
       branch: effectiveBranch,
       periodMode: financePeriodMode,
@@ -2980,7 +2978,10 @@ export default function AdminDashboardPage() {
           setServerPayrollCommYm(String(json.payrollYm || payrollPeriodYm));
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setIsFinanceLoading(false);
+      });
     return () => {
       active = false;
     };
@@ -6219,14 +6220,19 @@ export default function AdminDashboardPage() {
                     </div>
                   )}
 
-                  <span className="px-2.5 py-1.5 bg-neutral-100 border border-zinc-200 text-[11px] font-mono font-bold text-neutral-900">
-                    {financePeriodLabel} ({financeTrxCountDisplay} TRX)
+                  <span className="px-2.5 py-1.5 bg-neutral-100 border border-zinc-200 rounded-xl text-[11px] font-mono font-bold text-neutral-900 inline-flex items-center gap-2">
+                    {isFinanceLoading && (
+                      <span className="w-3 h-3 border-2 border-blue-600 border-t-transparent rounded-full animate-spin inline-block" />
+                    )}
+                    <span>
+                      {isFinanceLoading ? "Memuat laporan..." : `${financePeriodLabel} (${financeTrxCountDisplay} TRX)`}
+                    </span>
                   </span>
                 </div>
               </div>
 
               {/* Financial KPI Summary */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+              <div className={`grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 transition-opacity duration-200 ${isFinanceLoading ? "opacity-60 pointer-events-none" : ""}`}>
                 <div className="bg-white p-5 rounded-2xl border border-zinc-200/80 shadow-sm">
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-neutral-500 block">
                     TOTAL PENDAPATAN KOTOR ({financePeriodMode === "daily" ? "HARIAN" : financePeriodMode === "weekly" ? "MINGGUAN" : "BULANAN"})

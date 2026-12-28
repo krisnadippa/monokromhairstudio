@@ -10,14 +10,11 @@ function getWibYmd(dateVal: string | Date): string {
 
 function getWibWeekBounds(selectedDateYmd: string): { startYmd: string; endYmd: string } {
   const [y, m, d] = selectedDateYmd.split("-").map(Number);
-  const dt = new Date(Date.UTC(y || 2026, (m || 1) - 1, d || 1, 12, 0, 0));
-  const day = dt.getUTCDay();
-  const diffToMon = day === 0 ? -6 : 1 - day;
-  const mon = new Date(dt.getTime() + diffToMon * 86400000);
-  const sun = new Date(mon.getTime() + 6 * 86400000);
+  const start = new Date(Date.UTC(y || 2026, (m || 1) - 1, d || 1, 12, 0, 0));
+  const end = new Date(start.getTime() + 6 * 86400000);
   return {
-    startYmd: mon.toISOString().slice(0, 10),
-    endYmd: sun.toISOString().slice(0, 10),
+    startYmd: start.toISOString().slice(0, 10),
+    endYmd: end.toISOString().slice(0, 10),
   };
 }
 

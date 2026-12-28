@@ -4984,31 +4984,48 @@ export default function AdminDashboardPage() {
                     ) : (
                       packageList
                         .filter((srv) => !String(srv.id || "").startsWith("ADD-") && String(srv.duration || "").toLowerCase() !== "add-on")
-                        .map((srv) => (
-                          <button
-                            key={srv.id}
-                            type="button"
-                            onClick={() =>
-                              addToCart({
-                                id: srv.id,
-                                name: srv.name,
-                                price: srv.price,
-                                type: "service",
-                              })
-                            }
-                            className="p-3.5 border border-zinc-200 rounded-xl text-left hover:border-neutral-900 hover:bg-neutral-50 transition-all cursor-pointer flex flex-col justify-between group"
-                          >
-                            <span className="text-xs font-semibold text-neutral-900 group-hover:text-black">
-                              {srv.name}
-                            </span>
-                            <div className="mt-3 flex items-center justify-between pt-2 border-t border-neutral-100">
-                              <span className="text-xs font-bold text-neutral-900">
-                                Rp {srv.price.toLocaleString("id-ID")}
-                              </span>
-                              <span className="text-[11px] text-neutral-950 font-extrabold uppercase tracking-wider underline">+ Tambah</span>
-                            </div>
-                          </button>
-                        ))
+                        .map((srv) => {
+                          const selectedQty = cart.filter((c) => c.id === srv.id).length;
+                          const isSelected = selectedQty > 0;
+                          return (
+                            <button
+                              key={srv.id}
+                              type="button"
+                              onClick={() =>
+                                addToCart({
+                                  id: srv.id,
+                                  name: srv.name,
+                                  price: srv.price,
+                                  type: "service",
+                                })
+                              }
+                              className={`p-3.5 rounded-xl text-left transition-all cursor-pointer flex flex-col justify-between group ${
+                                isSelected
+                                  ? "border-2 border-blue-600 bg-blue-50/70 shadow-sm"
+                                  : "border border-zinc-200 hover:border-blue-400 hover:bg-slate-50"
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span className={`text-sm font-bold ${isSelected ? "text-blue-900" : "text-slate-900"}`}>
+                                  {srv.name}
+                                </span>
+                                {isSelected && (
+                                  <span className="px-2 py-0.5 bg-blue-600 text-white rounded-lg text-[10px] font-bold flex-shrink-0">
+                                    {selectedQty}x
+                                  </span>
+                                )}
+                              </div>
+                              <div className={`mt-3 flex items-center justify-between pt-2 border-t ${isSelected ? "border-blue-200/70" : "border-neutral-100"}`}>
+                                <span className={`text-xs font-bold ${isSelected ? "text-blue-800" : "text-neutral-900"}`}>
+                                  Rp {srv.price.toLocaleString("id-ID")}
+                                </span>
+                                <span className={`text-[11px] font-bold uppercase tracking-wider ${isSelected ? "text-blue-600" : "text-slate-600 underline"}`}>
+                                  {isSelected ? "+ Tambah Lagi" : "+ Tambah"}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })
                     )}
                   </div>
                 </div>
@@ -5301,41 +5318,47 @@ export default function AdminDashboardPage() {
                     ).map(({ item, qty, firstIdx }) => (
                       <div
                         key={item.id}
-                        className="flex items-center justify-between gap-2 text-xs py-2 px-2.5 bg-neutral-50 border border-neutral-100 rounded-xl"
+                        className="flex items-center justify-between gap-2.5 text-xs py-3 px-3.5 bg-blue-50/70 border border-blue-200 rounded-xl shadow-xs"
                       >
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-bold text-neutral-900 truncate">{item.name}</span>
-                            <span className="px-1.5 py-0.5 bg-neutral-200 text-neutral-700 rounded-xl text-[9px] font-bold uppercase">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-bold text-slate-900 truncate">{item.name}</span>
+                            <span
+                              className={`px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase flex-shrink-0 ${
+                                item.type === "service"
+                                  ? "bg-blue-600 text-white"
+                                  : "bg-emerald-600 text-white"
+                              }`}
+                            >
                               {item.type === "service" ? "Jasa" : "Produk"}
                             </span>
                           </div>
-                          <span className="text-[10px] text-neutral-500 block mt-0.5">
-                            Rp {item.price.toLocaleString("id-ID")} x {qty} ={" "}
-                            <strong className="text-neutral-900">
+                          <span className="text-xs text-slate-600 block mt-1">
+                            Rp {item.price.toLocaleString("id-ID")} × {qty} ={" "}
+                            <strong className="text-blue-700 font-bold">
                               Rp {(item.price * qty).toLocaleString("id-ID")}
                             </strong>
                           </span>
                         </div>
 
-                        <div className="flex items-center gap-1 flex-shrink-0">
+                        <div className="flex items-center gap-1.5 flex-shrink-0">
                           <button
                             type="button"
                             disabled={isCheckingOut}
                             onClick={() => removeFromCart(firstIdx)}
-                            className="w-6 h-6 rounded-xl bg-white border border-zinc-200 text-neutral-700 hover:bg-neutral-100 font-bold flex items-center justify-center cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            className="w-7 h-7 rounded-xl bg-white border border-blue-200 text-slate-700 hover:bg-blue-100 font-bold flex items-center justify-center cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             title="Kurangi 1"
                           >
                             -
                           </button>
-                          <span className="w-5 text-center font-mono font-bold text-neutral-900">
+                          <span className="w-6 text-center font-mono text-sm font-bold text-slate-900">
                             {qty}
                           </span>
                           <button
                             type="button"
                             disabled={isCheckingOut}
                             onClick={() => addToCart(item)}
-                            className="w-6 h-6 rounded-xl bg-white border border-zinc-200 text-neutral-700 hover:bg-neutral-100 font-bold flex items-center justify-center cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            className="w-7 h-7 rounded-xl bg-white border border-blue-200 text-slate-700 hover:bg-blue-100 font-bold flex items-center justify-center cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             title="Tambah 1"
                           >
                             +
@@ -5347,7 +5370,7 @@ export default function AdminDashboardPage() {
                               if (checkoutLockRef.current || isCheckingOut) return;
                               setCart((prev) => prev.filter((c) => c.id !== item.id));
                             }}
-                            className="w-6 h-6 rounded-xl bg-zinc-100 text-zinc-600 hover:bg-zinc-200 font-bold flex items-center justify-center ml-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            className="w-7 h-7 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 hover:bg-rose-100 font-bold flex items-center justify-center ml-0.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             title="Hapus item"
                           >
                             ×

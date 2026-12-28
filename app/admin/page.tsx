@@ -9404,11 +9404,13 @@ export default function AdminDashboardPage() {
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-neutral-700">
                       {(() => {
-                        const filteredPackages = packageList.filter((pkg) => {
-                          const b = pkg.branchId || "all";
-                          if (packageBranchFilter === "all") return true;
-                          return b === "all" || b === packageBranchFilter;
-                        });
+                        const filteredPackages = packageList
+                          .filter((pkg) => {
+                            const b = pkg.branchId || "all";
+                            if (packageBranchFilter === "all") return true;
+                            return b === "all" || b === packageBranchFilter;
+                          })
+                          .sort((a, b) => a.price - b.price || String(a.id).localeCompare(String(b.id)));
                         if (filteredPackages.length === 0) {
                           return (
                             <tr>

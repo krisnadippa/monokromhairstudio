@@ -80,7 +80,7 @@ export async function GET(req: Request) {
           ? sql`SELECT * FROM promo_codes ORDER BY created_at DESC`
           : sql`SELECT * FROM promo_codes WHERE is_active = TRUE ORDER BY created_at DESC`
       ),
-      safeQuery("packages", () => sql`SELECT * FROM packages ORDER BY created_at DESC`),
+      safeQuery("packages", () => sql`SELECT * FROM packages ORDER BY price ASC, id ASC`),
       safeQuery("attendance", () =>
         isTrxCursorMode
           ? Promise.resolve([])
@@ -153,7 +153,7 @@ export async function GET(req: Request) {
     if (packageRows.length > 0 && packageRows.every((p) => !p.branch_id || p.branch_id === "all")) {
       const migrated = await splitAllPackagesToBranches(sql);
       if (migrated) {
-        packageRows = await safeQuery("packages_migrated", () => sql`SELECT * FROM packages ORDER BY created_at DESC`);
+        packageRows = await safeQuery("packages_migrated", () => sql`SELECT * FROM packages ORDER BY price ASC, id ASC`);
       }
     }
 

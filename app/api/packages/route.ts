@@ -7,10 +7,10 @@ import { splitAllPackagesToBranches } from "@/lib/packages";
 export async function GET() {
   try {
     const sql = getDb();
-    let rows = await sql`SELECT * FROM packages ORDER BY created_at DESC`;
+    let rows = await sql`SELECT * FROM packages ORDER BY price ASC, id ASC`;
     if (rows.length > 0 && rows.every((pkg) => !pkg.branch_id || pkg.branch_id === "all")) {
       await splitAllPackagesToBranches(sql);
-      rows = await sql`SELECT * FROM packages ORDER BY created_at DESC`;
+      rows = await sql`SELECT * FROM packages ORDER BY price ASC, id ASC`;
     }
     return NextResponse.json({
       ok: true,

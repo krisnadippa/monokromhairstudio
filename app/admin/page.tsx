@@ -284,6 +284,7 @@ export default function AdminDashboardPage() {
   const [posCatalogTab, setPosCatalogTab] = useState<"all" | "service" | "addon" | "product">("all");
   const [isKasbonFormOpen, setIsKasbonFormOpen] = useState(false);
   const [isPayrollPickerOpen, setIsPayrollPickerOpen] = useState(false);
+  const [packageBranchFilter, setPackageBranchFilter] = useState<"all_items" | "all" | "cabang1" | "cabang2">("all_items");
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const toggleCategory = (cat: string) => {
     setCollapsedCategories((prev) => ({ ...prev, [cat]: !prev[cat] }));
@@ -9227,11 +9228,74 @@ export default function AdminDashboardPage() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setIsAddPackageOpen(!isAddPackageOpen)}
+                  onClick={() => {
+                    if (
+                      !isAddPackageOpen &&
+                      (packageBranchFilter === "cabang1" ||
+                        packageBranchFilter === "cabang2" ||
+                        packageBranchFilter === "all")
+                    ) {
+                      setNewPackageForm((prev) => ({
+                        ...prev,
+                        branchId: packageBranchFilter,
+                      }));
+                    }
+                    setIsAddPackageOpen(!isAddPackageOpen);
+                  }}
                   className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl border border-blue-600 text-xs font-bold shadow-xs active:scale-[0.99] cursor-pointer"
                 >
                   {isAddPackageOpen ? "Tutup Form" : "+ Tambah Paket Baru"}
                 </button>
+              </div>
+
+              {/* Filter Cabang Paket Layanan */}
+              <div className="bg-white px-4 py-3 rounded-2xl border border-zinc-200/80 shadow-sm flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mr-1">
+                    Filter Cabang:
+                  </span>
+                  {[
+                    { id: "all_items" as const, label: "Semua", count: packageList.length },
+                    {
+                      id: "all" as const,
+                      label: "Semua Cabang",
+                      count: packageList.filter((p) => !p.branchId || p.branchId === "all").length,
+                    },
+                    {
+                      id: "cabang1" as const,
+                      label: "Studio 1 (Syeh Quro)",
+                      count: packageList.filter((p) => p.branchId === "cabang1").length,
+                    },
+                    {
+                      id: "cabang2" as const,
+                      label: "Studio 2 (Telukjambe)",
+                      count: packageList.filter((p) => p.branchId === "cabang2").length,
+                    },
+                  ].map((tab) => {
+                    const active = packageBranchFilter === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setPackageBranchFilter(tab.id)}
+                        className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
+                          active
+                            ? "bg-blue-600 text-white shadow-xs"
+                            : "bg-slate-100 hover:bg-slate-200/80 text-slate-600"
+                        }`}
+                      >
+                        <span>{tab.label}</span>
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded-md font-bold ${
+                            active ? "bg-blue-500 text-white" : "bg-white text-slate-600"
+                          }`}
+                        >
+                          {tab.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {isAddPackageOpen && (
@@ -9345,14 +9409,24 @@ export default function AdminDashboardPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-neutral-700">
-                      {packageList.length === 0 ? (
-                        <tr>
-                          <td colSpan={7} className="p-6 text-center text-neutral-500">
-                            Belum ada paket layanan yang ditambahkan.
-                          </td>
-                        </tr>
-                      ) : (
-                        packageList.map((pkg) => (
+                      {(() => {
+                        const filteredPackages = packageList.filter((pkg) => {
+                          const b = pkg.branchId || "all";
+                          if (packageBranchFilter === "all_items") return true;
+                          return b === packageBranchFilter;
+                        });
+                        if (filteredPackages.length === 0) {
+                          return (
+                            <tr>
+                              <td colSpan={7} className="p-6 text-center text-neutral-500">
+                                {packageList.length === 0
+                                  ? "Belum ada paket layanan yang ditambahkan."
+                                  : "Belum ada paket layanan pada filter cabang ini."}
+                              </td>
+                            </tr>
+                          );
+                        }
+                        return filteredPackages.map((pkg) => (
                           <tr key={pkg.id} className="hover:bg-neutral-50/70">
                             <td className="p-3.5 font-mono text-neutral-500">{pkg.id}</td>
                             <td className="p-3.5 font-bold text-neutral-900">{pkg.name}</td>
@@ -9393,8 +9467,8 @@ export default function AdminDashboardPage() {
                               </div>
                             </td>
                           </tr>
-                        ))
-                      )}
+                        ));
+                      })()}
                     </tbody>
                   </table>
                 </div>

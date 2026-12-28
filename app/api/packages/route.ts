@@ -15,6 +15,7 @@ export async function GET() {
         desc: pkg.description || "",
         duration: pkg.duration,
         price: Number(pkg.price),
+        branchId: String(pkg.branch_id || "all"),
       })),
     });
   } catch (err) {
@@ -42,30 +43,38 @@ export async function POST(req: Request) {
     desc?: unknown;
     duration?: unknown;
     price?: unknown;
+    branchId?: unknown;
   }>(req, 8192);
   if (!parsed.ok) return parsed.response;
 
   try {
     const body = parsed.data;
     const sql = getDb();
+    await sql`
+      ALTER TABLE packages
+      ADD COLUMN IF NOT EXISTS branch_id VARCHAR(20) NOT NULL DEFAULT 'all'
+    `;
     const id = String(body.id || `PKG-${Date.now().toString().slice(-4)}`).trim().slice(0, 30);
     const name = String(body.name || "").trim().slice(0, 120);
     const desc = String(body.desc || "").trim().slice(0, 300);
     const duration = String(body.duration || "45 Min").trim().slice(0, 30);
     const price = Math.max(0, Math.floor(Number(body.price) || 0));
+    const branchId =
+      body.branchId === "cabang1" || body.branchId === "cabang2" ? body.branchId : "all";
 
     if (!name) {
       return NextResponse.json({ ok: false, error: "Nama paket wajib diisi." }, { status: 400 });
     }
 
     await sql`
-      INSERT INTO packages (id, name, description, duration, price)
-      VALUES (${id}, ${name}, ${desc}, ${duration}, ${price})
+      INSERT INTO packages (id, name, description, duration, price, branch_id)
+      VALUES (${id}, ${name}, ${desc}, ${duration}, ${price}, ${branchId})
       ON CONFLICT (id) DO UPDATE SET
         name = EXCLUDED.name,
         description = EXCLUDED.description,
         duration = EXCLUDED.duration,
-        price = EXCLUDED.price
+        price = EXCLUDED.price,
+        branch_id = EXCLUDED.branch_id
     `;
 
     return NextResponse.json({ ok: true, id });

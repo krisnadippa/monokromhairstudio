@@ -1317,6 +1317,7 @@ export default function AdminDashboardPage() {
     desc: string;
     duration: string;
     price: number;
+    branchId?: "all" | "cabang1" | "cabang2";
   }
 
   const [packageList, setPackageList] = useState<PackageItem[]>([
@@ -1454,6 +1455,7 @@ export default function AdminDashboardPage() {
     desc: "",
     duration: "45 Min",
     price: 70000,
+    branchId: "all" as "all" | "cabang1" | "cabang2",
   });
 
   useEffect(() => {
@@ -1481,6 +1483,7 @@ export default function AdminDashboardPage() {
       desc: pkg.desc,
       duration: pkg.duration,
       price: pkg.price,
+      branchId: pkg.branchId || "all",
     });
     setIsAddPackageOpen(true);
   };
@@ -1500,6 +1503,7 @@ export default function AdminDashboardPage() {
               desc: newPackageForm.desc.trim() || "Layanan grooming & styling profesional Monokrom Hair Studio.",
               duration: newPackageForm.duration || "45 Min",
               price: Number(newPackageForm.price) || 0,
+              branchId: newPackageForm.branchId || "all",
             }
           : p
       );
@@ -1524,6 +1528,7 @@ export default function AdminDashboardPage() {
       desc: newPackageForm.desc.trim() || "Layanan grooming & styling profesional Monokrom Hair Studio.",
       duration: newPackageForm.duration || "45 Min",
       price: Number(newPackageForm.price) || 0,
+      branchId: newPackageForm.branchId || "all",
     };
     const updated = [newPkg, ...packageList];
     setPackageList(updated);
@@ -1538,6 +1543,7 @@ export default function AdminDashboardPage() {
       desc: "",
       duration: "45 Min",
       price: 70000,
+      branchId: "all",
     });
     showToast("Paket layanan baru berhasil ditambahkan dan tampil di POS & Landing Page!");
   };
@@ -4984,7 +4990,12 @@ export default function AdminDashboardPage() {
                       </div>
                     ) : (
                       packageList
-                        .filter((srv) => !String(srv.id || "").startsWith("ADD-") && String(srv.duration || "").toLowerCase() !== "add-on")
+                        .filter(
+                          (srv) =>
+                            !String(srv.id || "").startsWith("ADD-") &&
+                            String(srv.duration || "").toLowerCase() !== "add-on" &&
+                            ((srv.branchId || "all") === "all" || srv.branchId === activePosBranch)
+                        )
                         .map((srv) => {
                           const selectedQty = cart.filter((c) => c.id === srv.id).length;
                           const isSelected = selectedQty > 0;
@@ -5050,7 +5061,11 @@ export default function AdminDashboardPage() {
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
                       {packageList
-                        .filter((srv) => String(srv.id || "").startsWith("ADD-") || String(srv.duration || "").toLowerCase() === "add-on")
+                        .filter(
+                          (srv) =>
+                            (String(srv.id || "").startsWith("ADD-") || String(srv.duration || "").toLowerCase() === "add-on") &&
+                            ((srv.branchId || "all") === "all" || srv.branchId === activePosBranch)
+                        )
                         .map((addon) => (
                           <button
                             key={addon.id}
@@ -9224,7 +9239,7 @@ export default function AdminDashboardPage() {
                   <h4 className="font-serif text-sm font-bold text-neutral-900 border-b border-neutral-100 pb-2">
                     Buat Paket Layanan Baru
                   </h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                     <div>
                       <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
                         Nama Paket Layanan *
@@ -9237,6 +9252,25 @@ export default function AdminDashboardPage() {
                         placeholder="Contoh: Signature Haircut & Style"
                         className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs focus:outline-none focus:border-neutral-900"
                       />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
+                        Cabang Studio *
+                      </label>
+                      <select
+                        value={newPackageForm.branchId}
+                        onChange={(e) =>
+                          setNewPackageForm({
+                            ...newPackageForm,
+                            branchId: e.target.value as "all" | "cabang1" | "cabang2",
+                          })
+                        }
+                        className="w-full px-3 py-2 border border-zinc-200 rounded-xl text-xs bg-white font-semibold focus:outline-none focus:border-blue-600"
+                      >
+                        <option value="all">Semua Cabang (Studio 1 &amp; 2)</option>
+                        <option value="cabang1">Khusus Studio 1 (Syeh Quro)</option>
+                        <option value="cabang2">Khusus Studio 2 (Telukjambe)</option>
+                      </select>
                     </div>
                     <div>
                       <label className="block text-[10px] uppercase font-bold text-neutral-500 mb-1">
@@ -9303,6 +9337,7 @@ export default function AdminDashboardPage() {
                       <tr>
                         <th className="p-3.5">ID</th>
                         <th className="p-3.5">Nama Paket</th>
+                        <th className="p-3.5">Cabang</th>
                         <th className="p-3.5">Deskripsi</th>
                         <th className="p-3.5">Durasi</th>
                         <th className="p-3.5">Harga</th>
@@ -9312,7 +9347,7 @@ export default function AdminDashboardPage() {
                     <tbody className="divide-y divide-slate-100 text-neutral-700">
                       {packageList.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="p-6 text-center text-neutral-500">
+                          <td colSpan={7} className="p-6 text-center text-neutral-500">
                             Belum ada paket layanan yang ditambahkan.
                           </td>
                         </tr>
@@ -9321,6 +9356,21 @@ export default function AdminDashboardPage() {
                           <tr key={pkg.id} className="hover:bg-neutral-50/70">
                             <td className="p-3.5 font-mono text-neutral-500">{pkg.id}</td>
                             <td className="p-3.5 font-bold text-neutral-900">{pkg.name}</td>
+                            <td className="p-3.5 whitespace-nowrap">
+                              <span
+                                className={`px-2 py-0.5 rounded-xl text-[10px] font-semibold border ${
+                                  (pkg.branchId || "all") === "all"
+                                    ? "bg-blue-50 text-blue-700 border-blue-200"
+                                    : "bg-slate-100 text-slate-700 border-slate-200"
+                                }`}
+                              >
+                                {(pkg.branchId || "all") === "all"
+                                  ? "Semua Cabang"
+                                  : pkg.branchId === "cabang1"
+                                  ? "Studio 1 (Syeh Quro)"
+                                  : "Studio 2 (Telukjambe)"}
+                              </span>
+                            </td>
                             <td className="p-3.5 text-neutral-500 max-w-xs truncate">{pkg.desc}</td>
                             <td className="p-3.5">{pkg.duration}</td>
                             <td className="p-3.5 font-bold text-neutral-900">Rp {pkg.price.toLocaleString("id-ID")}</td>

@@ -19,6 +19,7 @@ interface ServiceItem {
   desc: string;
   duration: string;
   price: string;
+  branchId?: "all" | "cabang1" | "cabang2";
 }
 
 interface PromoCode {
@@ -599,12 +600,13 @@ export default function LandingPage() {
             const addonPkgs = d.packages.filter((p: { id: string; duration: string }) => p.id.startsWith("ADD-") || p.duration.toLowerCase() === "add-on");
             if (mainPkgs.length > 0) {
               setServicesList(
-                mainPkgs.map((p: { id: string; name: string; desc: string; duration: string; price: number }) => ({
+                mainPkgs.map((p: { id: string; name: string; desc: string; duration: string; price: number; branchId?: string }) => ({
                   id: p.id,
                   name: p.name,
                   desc: p.desc,
                   duration: p.duration,
                   price: `Rp ${p.price.toLocaleString("id-ID")}`,
+                  branchId: (p.branchId === "cabang1" || p.branchId === "cabang2" ? p.branchId : "all") as "all" | "cabang1" | "cabang2",
                 }))
               );
               setSelectedService(mainPkgs[0].id);
@@ -1922,7 +1924,9 @@ export default function LandingPage() {
                     onChange={(e) => setReviewForm({ ...reviewForm, serviceName: e.target.value })}
                     className="w-full px-3 py-2.5 border-2 border-neutral-950 rounded-xl text-xs bg-white focus:outline-none focus:border-neutral-900"
                   >
-                    {servicesList.map((s) => (
+                    {servicesList
+                      .filter((s) => (s.branchId || "all") === "all" || s.branchId === selectedBranch)
+                      .map((s) => (
                       <option key={s.id} value={s.name}>
                         {s.name}
                       </option>

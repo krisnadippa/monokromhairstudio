@@ -344,6 +344,7 @@ export async function GET(req: Request) {
         desc: pkg.description || "",
         duration: pkg.duration,
         price: Number(pkg.price),
+        branchId: String(pkg.branch_id || "all"),
       })),
       attendance: attendanceRows.map((a) => ({
         id: a.id,

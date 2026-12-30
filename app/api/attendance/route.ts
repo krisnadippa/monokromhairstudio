@@ -149,23 +149,113 @@ export async function POST(req: Request) {
   }
 }
 
+function parseClockMinutes(str: string): number | null {
+  const m = String(str || "").match(/(\d{1,2})[:.](\d{2})/);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (!Number.isFinite(h) || !Number.isFinite(min) || h < 0 || h > 23 || min < 0 || min > 59) {
+    return null;
+  }
+  return h * 60 + min;
+}
+
+function formatWibTime(raw: string): string | null {
+  const m = String(raw || "").trim().match(/^(\d{1,2})[:.](\d{2})(?:\s*WIB)?$/i);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (!Number.isFinite(h) || !Number.isFinite(min) || h < 0 || h > 23 || min < 0 || min > 59) {
+    return null;
+  }
+  return `${String(h).padStart(2, "0")}.${String(min).padStart(2, "0")} WIB`;
+}
+
 export async function PATCH(req: Request) {
   if (!verifyCsrfOrigin(req)) {
     return NextResponse.json({ ok: false, error: "Forbidden origin." }, { status: 403 });
   }
 
   const session = await getServerSession();
-  if (!session || session.role !== "branch_admin") {
+  if (!session || (session.role !== "branch_admin" && session.role !== "super_admin")) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 403 });
   }
 
-  const parsed = await readJsonWithLimit<{ id?: unknown }>(req, 4096);
+  const parsed = await readJsonWithLimit<{
+    id?: unknown;
+    clockIn?: unknown;
+    clockOut?: unknown;
+  }>(req, 4096);
   if (!parsed.ok) return parsed.response;
 
   try {
     const id = String(parsed.data.id || "").trim();
     if (!id) {
       return NextResponse.json({ ok: false, error: "ID presensi wajib diisi." }, { status: 400 });
+    }
+
+    const sql = getDb();
+
+    if (session.role === "super_admin") {
+      const existing = await sql`
+        SELECT id, clock_in, clock_out
+        FROM attendance
+        WHERE id = ${id}
+        LIMIT 1
+      `;
+      if (existing.length === 0) {
+        return NextResponse.json({ ok: false, error: "Data presensi tidak ditemukan." }, { status: 404 });
+      }
+
+      const rawClockIn = String(parsed.data.clockIn ?? existing[0].clock_in ?? "").trim();
+      const formattedClockIn = formatWibTime(rawClockIn);
+      if (!formattedClockIn) {
+        return NextResponse.json(
+          { ok: false, error: "Format jam masuk tidak valid (gunakan JJ:MM, misal 10:00)." },
+          { status: 400 }
+        );
+      }
+
+      const rawClockOut = String(parsed.data.clockOut ?? existing[0].clock_out ?? "Belum").trim();
+      let formattedClockOut = "Belum";
+      if (rawClockOut && rawClockOut.toLowerCase() !== "belum") {
+        const parsedOut = formatWibTime(rawClockOut);
+        if (!parsedOut) {
+          return NextResponse.json(
+            { ok: false, error: "Format jam pulang tidak valid (gunakan JJ:MM atau 'Belum')." },
+            { status: 400 }
+          );
+        }
+        formattedClockOut = parsedOut;
+      }
+
+      const settingsRows = await sql`
+        SELECT attendance_start_time FROM studio_settings WHERE id = 'default' LIMIT 1
+      `;
+      const startTimeStr = String(settingsRows[0]?.attendance_start_time || "10:00");
+      const startMin = parseClockMinutes(startTimeStr) ?? 600;
+      const inMin = parseClockMinutes(formattedClockIn);
+      const lateMinutes = inMin !== null && inMin > startMin ? inMin - startMin : 0;
+      const status = lateMinutes > 0 ? "Terlambat" : "Tepat Waktu";
+
+      const updated = await sql`
+        UPDATE attendance
+        SET clock_in = ${formattedClockIn},
+            clock_out = ${formattedClockOut},
+            status = ${status},
+            late_minutes = ${lateMinutes}
+        WHERE id = ${id}
+        RETURNING id, clock_in, clock_out, status, late_minutes
+      `;
+
+      return NextResponse.json({
+        ok: true,
+        id,
+        clockIn: String(updated[0].clock_in),
+        clockOut: String(updated[0].clock_out),
+        status: String(updated[0].status),
+        lateMinutes: Number(updated[0].late_minutes || 0),
+      });
     }
 
     const branchId = session.branch === "cabang2" ? "cabang2" : "cabang1";
@@ -176,7 +266,6 @@ export async function PATCH(req: Request) {
         minute: "2-digit",
       }) + " WIB";
 
-    const sql = getDb();
     const updated = await sql`
       UPDATE attendance
       SET clock_out = ${clockOutWib}
@@ -194,6 +283,6 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ ok: true, id, clockOut: String(updated[0].clock_out) });
   } catch (err) {
     console.error("PATCH /api/attendance error:", err);
-    return NextResponse.json({ ok: false, error: "Gagal mencatat absen pulang." }, { status: 500 });
+    return NextResponse.json({ ok: false, error: "Gagal memperbarui presensi." }, { status: 500 });
   }
 }
